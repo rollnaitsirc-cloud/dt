@@ -9,6 +9,8 @@
 <meta property="og:description" content="Mesa virtual de rol táctica dibujada a mano para tablet Android en horizontal." />
 <meta property="og:type" content="website" />
 <meta name="twitter:card" content="summary_large_image" />
+<link rel="icon" type="image/png" href="./icon-dungeon-table.png" />
+<link rel="apple-touch-icon" href="./icon-dungeon-table.png" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Bangers&family=Oswald:wght@500;600;700&display=swap" rel="stylesheet" />
@@ -2258,6 +2260,78 @@
     font-size: 12px;
     color: var(--text-muted);
   }
+  .role-net-block {
+    background: var(--bg-elevated);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .role-net-title {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--accent);
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+  }
+  .ip-input-group {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .ip-input-group .input {
+    flex: 1;
+    min-width: 0;
+  }
+  .ip-detect-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .ip-action-btn {
+    min-height: 36px;
+    padding: 0 10px;
+    font-size: 12px;
+    font-weight: 600;
+    background: var(--bg-panel);
+    border: 1px solid var(--border-strong);
+    color: var(--text);
+    border-radius: var(--radius-sm);
+    white-space: nowrap;
+  }
+  .ip-action-btn:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .ip-candidates-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+  }
+  .ip-chip-btn {
+    min-height: 28px;
+    padding: 0 9px;
+    font-size: 11px;
+    font-family: var(--font-mono);
+    background: rgba(217, 164, 65, 0.09);
+    border: 1px solid rgba(217, 164, 65, 0.35);
+    color: #ffe3a8;
+    border-radius: 6px;
+  }
+  .ip-chip-btn:hover,
+  .ip-chip-btn.active {
+    background: rgba(217, 164, 65, 0.22);
+    border-color: var(--accent);
+  }
   .validation-msg {
     font-size: 12px;
     line-height: 1.35;
@@ -3915,9 +3989,98 @@
     font-size: 11.5px;
   }
   .init-pending-box.hidden { display: none !important; }
+
+  /* Full-screen initial splash screen (offline-compatible with base: './') */
+  #dt-splash-screen {
+    position: fixed;
+    inset: 0;
+    z-index: 99999;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #0c0e0d;
+    opacity: 1;
+    visibility: visible;
+    transition: opacity 0.48s ease, visibility 0.48s ease;
+    cursor: pointer;
+    overflow: hidden;
+  }
+  #dt-splash-screen.is-hidden {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+  }
+  #dt-splash-screen .dt-splash-img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center;
+    display: block;
+    user-select: none;
+    -webkit-user-drag: none;
+    animation: dtSplashZoom 1.4s ease-out forwards;
+  }
+  #dt-splash-screen .dt-splash-img.is-missing {
+    display: none;
+  }
+  @media (orientation: portrait) {
+    #dt-splash-screen .dt-splash-img {
+      object-fit: contain;
+      background: #0c0e0d;
+    }
+  }
+  #dt-splash-screen .dt-splash-fallback {
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    color: var(--accent);
+    font-family: var(--font-display);
+    letter-spacing: 0.14em;
+    font-size: clamp(28px, 6vw, 48px);
+    text-transform: uppercase;
+  }
+  #dt-splash-screen .dt-splash-img.is-missing + .dt-splash-fallback {
+    display: flex;
+  }
+  #dt-splash-screen .dt-splash-loader {
+    position: absolute;
+    left: 50%;
+    bottom: max(28px, env(safe-area-inset-bottom, 28px));
+    transform: translateX(-50%);
+    width: min(220px, 52vw);
+    height: 3px;
+    border-radius: 999px;
+    background: rgba(217, 164, 65, 0.22);
+    overflow: hidden;
+  }
+  #dt-splash-screen .dt-splash-loader::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    width: 45%;
+    border-radius: inherit;
+    background: linear-gradient(90deg, transparent, #d9a441, #f3cf7a, transparent);
+    animation: dtSplashBar 1.1s ease-in-out infinite;
+  }
+  @keyframes dtSplashZoom {
+    from { transform: scale(1.03); }
+    to { transform: scale(1); }
+  }
+  @keyframes dtSplashBar {
+    0% { transform: translateX(-110%); }
+    100% { transform: translateX(260%); }
+  }
 </style>
 </head>
 <body>
+<div id="dt-splash-screen" role="status" aria-live="polite" aria-label="Cargando Dungeon Table">
+  <img class="dt-splash-img" src="./splash-dungeon-table.png" alt="Dungeon Table" decoding="async" fetchpriority="high" />
+  <div class="dt-splash-fallback">
+    <span>Dungeon Table</span>
+  </div>
+  <div class="dt-splash-loader" aria-hidden="true"></div>
+</div>
 <!-- =========================================================
      PANTALLA: INICIO (MENÚ PRINCIPAL)
 ========================================================= -->
@@ -4216,46 +4379,52 @@
     <div class="screen-card">
       <div class="lan-header">
         <h2 style="margin:0;">1. Conexión a partida</h2>
-        <span id="find-transport-badge" class="lan-badge web">Simulación Web</span>
+        <span id="find-transport-badge" class="lan-badge">Wi-Fi Local / IP</span>
       </div>
-      <p class="hint-line">Conéctate por IP y puerto en la app nativa Android o usa el código local para probar entre pestañas. Los secretos y trampas ocultas nunca se envían.</p>
+      <p class="hint-line">Conéctate por IP y puerto en la misma zona Wi-Fi que el máster. Los secretos y trampas ocultas nunca se envían.</p>
 
       <div class="field">
         <label for="find-transport-select">Modo de conexión</label>
         <select id="find-transport-select" class="hidden" aria-hidden="true">
-          <option value="local-mock">Prueba en este dispositivo (Solo simulación)</option>
-          <option value="capacitor-lan">Wi-Fi Local / IP (App Android)</option>
+          <option value="capacitor-lan" selected>Wi-Fi Local / IP</option>
           <option value="webrtc-lan">Alternativa WebRTC (Avanzado)</option>
         </select>
         <div id="find-transport-cards" class="transport-option-list" role="radiogroup" aria-label="Modo de conexión">
-          <button type="button" class="transport-option-card active" data-transport="local-mock" data-target="find">
-            <span class="transport-option-title"><span class="transport-option-dot"></span>Prueba en este dispositivo (Solo simulación)</span>
-            <span class="transport-option-desc">Para probar la sala en el navegador o AI Studio sin conectar otros equipos.</span>
-          </button>
-          <button type="button" class="transport-option-card" data-transport="capacitor-lan" data-target="find">
-            <span class="transport-option-title"><span class="transport-option-dot"></span>Wi-Fi Local / IP (App Android)</span>
-            <span class="transport-option-desc">Conexión directa por IP y puerto hasta 10 jugadores en la misma zona Wi-Fi (activa al exportar a Android).</span>
+          <button type="button" class="transport-option-card active" data-transport="capacitor-lan" data-target="find">
+            <span class="transport-option-title"><span class="transport-option-dot"></span>Wi-Fi Local / IP</span>
+            <span class="transport-option-desc">Conexión directa por IP y puerto hasta 10 jugadores en la misma red local o hotspot.</span>
           </button>
           <button type="button" class="transport-option-card" data-transport="webrtc-lan" data-target="find">
             <span class="transport-option-title"><span class="transport-option-dot"></span>Alternativa WebRTC (Avanzado)</span>
-            <span class="transport-option-desc">Modo secundario para conexiones directas de navegador.</span>
+            <span class="transport-option-desc">Modo secundario para conexiones directas mediante señalización local.</span>
           </button>
         </div>
       </div>
 
-      <div class="lan-grid">
-        <div class="field">
-          <label for="find-host-ip">IP del máster</label>
-          <input id="find-host-ip" class="input mono" type="text" placeholder="Ej. 192.168.1.42" inputmode="decimal" autocomplete="off" />
+      <div class="role-net-block" aria-label="Bloque de conexión para Jugador">
+        <div class="role-net-title">
+          <span>Jugador · Datos del máster</span>
+          <span class="mono" style="font-size:11px;color:var(--text-muted);text-transform:none;">Cliente</span>
         </div>
-        <div class="field">
-          <label for="find-host-port">Puerto</label>
-          <input id="find-host-port" class="input mono" type="number" min="1024" max="65535" value="7777" inputmode="numeric" />
+        <div class="lan-grid">
+          <div class="field">
+            <label for="find-host-ip">IP del máster</label>
+            <input id="find-host-ip" class="input mono" type="text" placeholder="Ej. 192.168.43.1" inputmode="decimal" autocomplete="off" />
+          </div>
+          <div class="field">
+            <label for="find-host-port">Puerto</label>
+            <input id="find-host-port" class="input mono" type="number" min="1024" max="65535" value="7777" inputmode="numeric" />
+          </div>
         </div>
+        <div class="ip-detect-row">
+          <button type="button" id="btn-find-detect-ip" class="ip-action-btn">Auto-detectar IP</button>
+          <span id="find-ip-detect-status" class="hint-line" style="flex:1;min-width:140px;">Listo para red local. Usa un candidato rápido o escribe la IP manualmente.</span>
+        </div>
+        <div id="find-ip-candidates" class="ip-candidates-row" aria-label="Candidatos de IP del máster"></div>
       </div>
 
       <div class="field">
-        <label for="find-room-code">Código de sala (local o verificación)</label>
+        <label for="find-room-code">Código de sala (offline o verificación)</label>
         <input id="find-room-code" class="input mono" type="text" maxlength="10" placeholder="Ej. DT-4K9P" style="text-transform:uppercase;letter-spacing:0.12em;font-size:18px;text-align:center;" />
       </div>
 
@@ -4265,7 +4434,7 @@
 
       <div class="panel-divider"></div>
       <button type="button" id="btn-find-connect-ip" class="icon-btn primary" style="min-height:48px;width:100%;font-size:15px;">Conectar por IP</button>
-      <button type="button" id="btn-find-enter" class="ctx-btn" style="min-height:42px;width:100%;">Entrar por código local</button>
+      <button type="button" id="btn-find-enter" class="ctx-btn" style="min-height:42px;width:100%;">Entrar con sala guardada (offline)</button>
       <button type="button" id="btn-find-resume" class="ctx-btn hidden" style="min-height:40px;width:100%;">Volver a la partida abierta</button>
     </div>
 
@@ -4622,9 +4791,9 @@
     <div class="screen-card">
       <div class="lan-header">
         <h2 style="margin:0;">2. Sala y Host LAN</h2>
-        <span id="setup-transport-badge" class="lan-badge web">Simulación Web</span>
+        <span id="setup-transport-badge" class="lan-badge web">Wi-Fi Local / IP</span>
       </div>
-      <p class="hint-line">Configura el host local. Los secretos y las trampas no reveladas se filtran automáticamente antes de enviarse.</p>
+      <p class="hint-line">Configura el host en tu zona Wi-Fi. Los secretos y las trampas no reveladas se filtran automáticamente antes de enviarse.</p>
 
       <div class="room-code-box">
         <div>
@@ -4636,56 +4805,67 @@
 
       <div class="lan-box">
         <div class="lan-header">
-          <span style="font-size:12px;font-weight:600;color:var(--text);">Transporte de red</span>
+          <span style="font-size:12px;font-weight:600;color:var(--text);">Modo de conexión</span>
           <span id="setup-connected-count" class="mono" style="font-size:12px;color:var(--text);">0 / 10 jugadores</span>
         </div>
         <div class="field">
-          <label for="setup-transport-select">Entorno de transporte</label>
+          <label for="setup-transport-select">Red de partida</label>
           <select id="setup-transport-select" class="hidden" aria-hidden="true">
-            <option value="local-mock">Prueba en este dispositivo (Solo simulación)</option>
-            <option value="capacitor-lan">Wi-Fi Local / IP (App Android)</option>
+            <option value="capacitor-lan" selected>Wi-Fi Local / IP</option>
             <option value="webrtc-lan">Alternativa WebRTC (Avanzado)</option>
           </select>
-          <div id="setup-transport-cards" class="transport-option-list" role="radiogroup" aria-label="Entorno de transporte">
-            <button type="button" class="transport-option-card active" data-transport="local-mock" data-target="setup">
-              <span class="transport-option-title"><span class="transport-option-dot"></span>Prueba en este dispositivo (Solo simulación)</span>
-              <span class="transport-option-desc">Para probar la sala en el navegador o AI Studio sin conectar otros equipos.</span>
-            </button>
-            <button type="button" class="transport-option-card" data-transport="capacitor-lan" data-target="setup">
-              <span class="transport-option-title"><span class="transport-option-dot"></span>Wi-Fi Local / IP (App Android)</span>
-              <span class="transport-option-desc">Conexión directa por IP y puerto hasta 10 jugadores en la misma zona Wi-Fi (activa al exportar a Android).</span>
+          <div id="setup-transport-cards" class="transport-option-list" role="radiogroup" aria-label="Red de partida">
+            <button type="button" class="transport-option-card active" data-transport="capacitor-lan" data-target="setup">
+              <span class="transport-option-title"><span class="transport-option-dot"></span>Wi-Fi Local / IP</span>
+              <span class="transport-option-desc">Conexión directa por IP y puerto hasta 10 jugadores en la misma red local o hotspot.</span>
             </button>
             <button type="button" class="transport-option-card" data-transport="webrtc-lan" data-target="setup">
               <span class="transport-option-title"><span class="transport-option-dot"></span>Alternativa WebRTC (Avanzado)</span>
-              <span class="transport-option-desc">Modo secundario para conexiones directas de navegador.</span>
+              <span class="transport-option-desc">Modo secundario para conexiones directas mediante señalización local.</span>
             </button>
           </div>
         </div>
-        <div class="lan-grid-3">
-          <div class="field">
-            <label for="setup-host-ip">IP local (detectada / manual)</label>
-            <input id="setup-host-ip" class="input mono" type="text" placeholder="192.168.1.42" autocomplete="off" />
+
+        <div class="role-net-block" aria-label="Bloque de host para Máster">
+          <div class="role-net-title">
+            <span>Máster · Tu IP en esta zona Wi-Fi</span>
+            <span class="mono" style="font-size:11px;color:var(--text-muted);text-transform:none;">Host</span>
           </div>
           <div class="field">
-            <label for="setup-host-port">Puerto</label>
-            <input id="setup-host-port" class="input mono" type="number" min="1024" max="65535" value="7777" inputmode="numeric" />
+            <label for="setup-host-ip">Tu IP en esta zona Wi-Fi</label>
+            <div class="ip-input-group">
+              <input id="setup-host-ip" class="input mono" type="text" placeholder="192.168.43.1" inputmode="decimal" autocomplete="off" />
+              <button type="button" id="btn-setup-copy-ip" class="ip-action-btn" title="Copiar IP">Copiar</button>
+            </div>
           </div>
-          <div class="field">
-            <label for="setup-max-players">Máx. jug.</label>
-            <select id="setup-max-players" class="input mono">
-              <option value="2">2</option>
-              <option value="3">3</option>
-              <option value="4">4</option>
-              <option value="5">5</option>
-              <option value="6">6</option>
-              <option value="7">7</option>
-              <option value="8">8</option>
-              <option value="9">9</option>
-              <option value="10" selected>10</option>
-            </select>
+          <div class="lan-grid">
+            <div class="field">
+              <label for="setup-host-port">Puerto</label>
+              <input id="setup-host-port" class="input mono" type="number" min="1024" max="65535" value="7777" inputmode="numeric" />
+            </div>
+            <div class="field">
+              <label for="setup-max-players">Máx. jug.</label>
+              <select id="setup-max-players" class="input mono">
+                <option value="2">2</option>
+                <option value="3">3</option>
+                <option value="4">4</option>
+                <option value="5">5</option>
+                <option value="6">6</option>
+                <option value="7">7</option>
+                <option value="8">8</option>
+                <option value="9">9</option>
+                <option value="10" selected>10</option>
+              </select>
+            </div>
           </div>
+          <div class="ip-detect-row">
+            <button type="button" id="btn-setup-detect-ip" class="ip-action-btn">Reintentar / Detectar</button>
+            <span id="setup-ip-detect-status" class="hint-line" style="flex:1;min-width:140px;">Comparte esta IP y puerto con tus jugadores.</span>
+          </div>
+          <div id="setup-ip-candidates" class="ip-candidates-row" aria-label="Candidatos de IP local"></div>
         </div>
-        <div id="setup-transport-detail" class="hint-line">Estado: Simulación Web lista en navegador.</div>
+
+        <div id="setup-transport-detail" class="hint-line">Estado: Listo para red local.</div>
         <div id="setup-host-error" class="validation-msg" role="alert"></div>
         <button type="button" id="btn-setup-host-lan" class="ctx-btn" style="min-height:42px;width:100%;">Iniciar Host LAN</button>
       </div>
@@ -5105,16 +5285,16 @@
       <section class="panel-body hidden" id="tab-room">
         <div id="room-gm-view" class="hidden" style="display:flex;flex-direction:column;gap:12px;">
           <div class="section-title"><span>Sala de partida (Máster)</span></div>
-          <p class="hint-line">Código local para compartir el mapa con los jugadores en este dispositivo o en otra pestaña.</p>
+          <p class="hint-line">Comparte tu IP local, puerto y código con los jugadores de la misma zona Wi-Fi.</p>
 
           <div id="gm-lan-status-box" class="lan-box">
             <div class="lan-header">
-              <span style="font-size:11px;color:var(--text-muted);">Transporte activo</span>
-              <span id="gm-transport-badge" class="lan-badge web">Simulación Web</span>
+              <span style="font-size:11px;color:var(--text-muted);">Estado de red</span>
+              <span id="gm-transport-badge" class="lan-badge web">Wi-Fi Local / IP</span>
             </div>
             <div class="lan-meta-row">
               <span>Host LAN</span>
-              <span id="gm-lan-endpoint" class="mono" style="color:var(--text);">192.168.1.x:7777</span>
+              <span id="gm-lan-endpoint" class="mono" style="color:var(--text);">192.168.43.1:7777</span>
             </div>
             <div class="lan-meta-row">
               <span>Capacidad</span>
@@ -5154,11 +5334,11 @@
           <div id="player-lan-status-box" class="lan-box">
             <div class="lan-header">
               <span style="font-size:11px;color:var(--text-muted);">Estado de red</span>
-              <span id="player-transport-badge" class="lan-badge web">Simulación Web</span>
+              <span id="player-transport-badge" class="lan-badge web">Wi-Fi Local / IP</span>
             </div>
             <div class="lan-meta-row">
               <span>Destino</span>
-              <span id="player-lan-endpoint" class="mono" style="color:var(--text);">Local</span>
+              <span id="player-lan-endpoint" class="mono" style="color:var(--text);">Offline / Sin host</span>
             </div>
           </div>
           <p class="hint-line">Introduce el código que te dio el máster para ver el mapa sin la capa de secretos ni trampas ocultas.</p>
@@ -6873,9 +7053,9 @@
       updatedAt: new Date().toISOString(),
       players: safePlayers,
       maxPlayers: clampMaxPlayers(sourceState.room?.maxPlayers ?? MAX_PLAYERS_LIMIT),
-      hostIp: String(sourceState.room?.hostIp || '192.168.1.x'),
+      hostIp: String(sourceState.room?.hostIp || fallbackDetectLocalIpHint()),
       port: validateLanPort(sourceState.room?.port ?? DEFAULT_LAN_PORT).value,
-      transport: 'local-mock',
+      transport: 'capacitor-lan',
       mapName: sourceState.mapName || 'Partida',
       gridCols: getMapCols(sourceState),
       gridRows: getMapRows(sourceState),
@@ -6896,65 +7076,233 @@
     };
   }
 
+  const FALLBACK_HOST_IP_KEY = 'dungeon_table_host_ip_hint';
+  const FALLBACK_LAST_OCTET_KEY = 'dungeon_table_host_last_octet';
+  const FALLBACK_HOTSPOT_CANDIDATES = ['192.168.43.1', '192.168.49.1', '192.168.1.1', '192.168.0.1'];
+
+  function fallbackSaveHostIpHint(rawIp) {
+    const b = getSyncBridge();
+    if (b && typeof b.saveHostIpHint === 'function') {
+      b.saveHostIpHint(rawIp);
+      return;
+    }
+    const check = validateLanIp(rawIp);
+    if (!check.valid) return;
+    try {
+      localStorage.setItem(FALLBACK_HOST_IP_KEY, check.normalized);
+      const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(check.normalized);
+      if (m) localStorage.setItem(FALLBACK_LAST_OCTET_KEY, m[4]);
+    } catch {}
+  }
+
+  function fallbackDetectLocalIpHint() {
+    const b = getSyncBridge();
+    if (b && typeof b.detectLocalIpHint === 'function') return b.detectLocalIpHint();
+    try {
+      const saved = localStorage.getItem(FALLBACK_HOST_IP_KEY) || '';
+      if (saved && !saved.includes('x') && validateLanIp(saved).valid) return saved;
+    } catch {}
+    return '192.168.43.1';
+  }
+
+  function getLocalIpCandidates(savedIp) {
+    const b = getSyncBridge();
+    if (b && typeof b.detectLocalIpCandidates === 'function') return b.detectLocalIpCandidates(savedIp);
+    const out = [];
+    const push = (v) => {
+      if (!v) return;
+      const t = String(v).trim();
+      if (!t || t === '0.0.0.0' || t.includes('x')) return;
+      if (validateLanIp(t).valid && !out.includes(t)) out.push(t);
+    };
+    push(savedIp);
+    try {
+      push(localStorage.getItem(FALLBACK_HOST_IP_KEY));
+      const oct = localStorage.getItem(FALLBACK_LAST_OCTET_KEY);
+      if (oct && /^\d{1,3}$/.test(oct)) {
+        const n = parseInt(oct, 10);
+        if (n >= 1 && n <= 254) {
+          push(`192.168.43.${n}`);
+          push(`192.168.1.${n}`);
+        }
+      }
+    } catch {}
+    for (const c of FALLBACK_HOTSPOT_CANDIDATES) push(c);
+    return out;
+  }
+
+  async function runAutoDetectIp(role, currentInputVal) {
+    const b = getSyncBridge();
+    if (b && typeof b.autoDetectLocalIp === 'function') {
+      return b.autoDetectLocalIp({ role, savedIp: currentInputVal });
+    }
+    const nativePlugin = window.Capacitor?.Plugins?.DungeonLanSocket;
+    const baseCandidates = getLocalIpCandidates(currentInputVal);
+    if (nativePlugin && typeof nativePlugin.getLocalIpAddress === 'function') {
+      try {
+        const res = await nativePlugin.getLocalIpAddress();
+        const ip = String(res?.ip || '').trim();
+        if (ip && ip !== '0.0.0.0' && validateLanIp(ip).valid) {
+          fallbackSaveHostIpHint(ip);
+          const merged = Array.from(new Set([ip, ...(Array.isArray(res?.candidates) ? res.candidates : []), ...baseCandidates].filter(x => x && validateLanIp(x).valid)));
+          return {
+            ip,
+            source: 'native',
+            candidates: merged,
+            message: role === 'host'
+              ? `IP detectada en esta zona Wi-Fi: ${ip}`
+              : `IP de red detectada: ${ip}. Verifica si coincide con la del máster.`,
+          };
+        }
+      } catch {}
+    }
+    let saved = '';
+    try {
+      const s = localStorage.getItem(FALLBACK_HOST_IP_KEY) || '';
+      if (s && !s.includes('x') && validateLanIp(s).valid) saved = s;
+    } catch {}
+    if (saved) {
+      return {
+        ip: saved,
+        source: 'saved',
+        candidates: baseCandidates,
+        message: `IP sugerida desde tu último uso (${saved}). También puedes elegir un candidato de hotspot o escribirla manualmente.`,
+      };
+    }
+    const fallback = baseCandidates[0] || '192.168.43.1';
+    return {
+      ip: fallback,
+      source: 'hotspot-default',
+      candidates: baseCandidates,
+      message: `Sugerencia rápida de hotspot: ${fallback}. Puedes cambiarla manualmente cuando quieras.`,
+    };
+  }
+
+  function renderIpCandidateChips(containerId, candidates, inputEl, onSelect) {
+    const el = document.getElementById(containerId);
+    if (!el) return;
+    el.innerHTML = '';
+    const unique = Array.from(new Set((candidates || []).filter(c => c && validateLanIp(c).valid))).slice(0, 6);
+    if (!unique.length) return;
+    const lbl = document.createElement('span');
+    lbl.style.cssText = 'font-size:11px;color:var(--text-dim);margin-right:2px;';
+    lbl.textContent = 'Sugeridas:';
+    el.appendChild(lbl);
+    const curVal = (inputEl?.value || '').trim();
+    unique.forEach(ip => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'ip-chip-btn' + (curVal === ip ? ' active' : '');
+      btn.textContent = ip;
+      btn.onclick = () => {
+        if (inputEl) inputEl.value = ip;
+        fallbackSaveHostIpHint(ip);
+        renderIpCandidateChips(containerId, unique, inputEl, onSelect);
+        if (typeof onSelect === 'function') onSelect(ip);
+      };
+      el.appendChild(btn);
+    });
+  }
+
+  async function copyTextSafe(text) {
+    const val = String(text || '').trim();
+    if (!val) return false;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(val);
+        return true;
+      }
+    } catch {}
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = val;
+      ta.setAttribute('readonly', '');
+      ta.style.cssText = 'position:fixed;left:-9999px;top:-9999px;';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+
   let setupLanHostActive = false;
   let syncServiceBound = false;
 
+  function normalizeTransportKind(kind) {
+    return kind === 'webrtc-lan' ? 'webrtc-lan' : 'capacitor-lan';
+  }
+
   function transportKindLabel(kind) {
-    if (kind === 'capacitor-lan') return 'Wi-Fi Local / IP (App Android)';
-    if (kind === 'webrtc-lan') return 'Alternativa WebRTC (Avanzado)';
-    return 'Prueba en este dispositivo';
+    if (normalizeTransportKind(kind) === 'webrtc-lan') return 'Alternativa WebRTC (Avanzado)';
+    return 'Wi-Fi Local / IP';
   }
 
   function syncTransportCardSelection(target, kind) {
+    const safeKind = normalizeTransportKind(kind);
     const container = document.getElementById(target === 'setup' ? 'setup-transport-cards' : 'find-transport-cards');
     const select = document.getElementById(target === 'setup' ? 'setup-transport-select' : 'find-transport-select');
-    if (select && select.value !== kind) select.value = kind;
+    if (select && select.value !== safeKind) select.value = safeKind;
     if (!container) return;
     container.querySelectorAll('.transport-option-card').forEach(btn => {
-      btn.classList.toggle('active', btn.dataset.transport === kind);
+      btn.classList.toggle('active', btn.dataset.transport === safeKind);
     });
+  }
+
+  function isAndroidAppEnv() {
+    const b = getSyncBridge();
+    if (b && typeof b.isNativeCapacitorAndroid === 'function') return b.isNativeCapacitorAndroid();
+    return Boolean(window.Capacitor?.isNativePlatform?.() && (window.Capacitor?.getPlatform?.() === 'android' || !window.Capacitor?.getPlatform?.()));
   }
 
   function applyTransportBadge(el, info) {
     if (!el) return;
     el.className = 'lan-badge';
-    if (!info || info.status === 'requires-native') {
+    if (info?.status === 'error') {
       el.classList.add('warn');
-      el.textContent = info?.status === 'requires-native' ? 'Requiere app nativa Android' : 'Prueba local (Solo simulación)';
+      el.textContent = 'Plugin LAN pendiente';
       return;
     }
-    if (info.status === 'error') {
-      el.classList.add('warn');
-      el.textContent = 'Error de red';
+    if (info?.kind === 'webrtc-lan') {
+      el.classList.add('web');
+      el.textContent = 'Alternativa WebRTC';
       return;
     }
-    if (info.isNative && info.kind === 'capacitor-lan') {
+    if (info?.isNative || isAndroidAppEnv() || info?.status === 'hosting' || info?.status === 'connected') {
       el.classList.add('native');
-      el.textContent = 'Wi-Fi Local / IP (Android)';
+      el.textContent = info?.status === 'hosting'
+        ? 'Host LAN activo'
+        : info?.status === 'connected'
+          ? 'Conectado por LAN'
+          : 'Listo para red local';
       return;
     }
     el.classList.add('web');
-    el.textContent = info.kind === 'webrtc-lan' ? 'Alternativa WebRTC' : 'Prueba local (Simulación)';
+    el.textContent = 'Wi-Fi Local / IP';
   }
 
   function updateLanStatusDisplays(infoOverride) {
     const svc = getSyncService();
+    const defaultKind = normalizeTransportKind(store?.session?.transportKind);
+    const isAndroid = isAndroidAppEnv();
     const info = infoOverride || (svc ? svc.getStatus() : {
-      kind: store?.session?.transportKind || 'local-mock',
+      kind: defaultKind,
       status: setupLanHostActive ? 'hosting' : 'idle',
-      label: transportKindLabel(store?.session?.transportKind || 'local-mock'),
-      detail: 'Para probar la sala en el navegador o AI Studio sin conectar otros equipos.',
-      isNative: false,
+      label: transportKindLabel(defaultKind),
+      detail: isAndroid ? 'Listo para red local' : 'Listo para configurar IP y puerto (red local).',
+      isNative: isAndroid,
       connectedCount: state.room?.players?.length || 0,
       maxPlayers: clampMaxPlayers(store?.session?.maxPlayers ?? MAX_PLAYERS_LIMIT),
-      hostIp: store?.session?.hostIp || '192.168.1.x',
+      hostIp: store?.session?.hostIp || fallbackDetectLocalIpHint(),
       port: validateLanPort(store?.session?.port ?? DEFAULT_LAN_PORT).value,
       roomCode: state.room?.code || '',
     });
 
     const maxP = clampMaxPlayers(info.maxPlayers || store?.session?.maxPlayers || state.room?.maxPlayers || MAX_PLAYERS_LIMIT);
     const countP = (state.room?.players?.length ?? info.connectedCount ?? 0);
-    const hostIp = info.hostIp || store?.session?.hostIp || state.room?.hostIp || '192.168.1.x';
+    const hostIp = info.hostIp || store?.session?.hostIp || state.room?.hostIp || fallbackDetectLocalIpHint();
     const port = validateLanPort(info.port || store?.session?.port || state.room?.port || DEFAULT_LAN_PORT).value;
 
     applyTransportBadge(document.getElementById('setup-transport-badge'), info);
@@ -6965,7 +7313,7 @@
     const setupCnt = document.getElementById('setup-connected-count');
     if (setupCnt) setupCnt.textContent = `${countP} / ${maxP} jugadores`;
     const setupDetail = document.getElementById('setup-transport-detail');
-    if (setupDetail) setupDetail.textContent = `Estado: ${info.detail || info.label}`;
+    if (setupDetail) setupDetail.textContent = `Estado: ${info.detail || (isAndroid ? 'Listo para red local' : info.label)}`;
     const gmEnd = document.getElementById('gm-lan-endpoint');
     if (gmEnd) gmEnd.textContent = `${hostIp}:${port}`;
     const gmCap = document.getElementById('gm-lan-capacity');
@@ -6974,7 +7322,7 @@
     if (plEnd) {
       const cIp = store?.playerClient?.hostIp || '';
       const cPort = validateLanPort(store?.playerClient?.port ?? DEFAULT_LAN_PORT).value;
-      plEnd.textContent = cIp ? `${cIp}:${cPort}` : 'Local (pestañas)';
+      plEnd.textContent = cIp ? `${cIp}:${cPort}` : 'Offline / Sin host';
     }
   }
 
@@ -7945,10 +8293,10 @@
       session: {
         active: false,
         code: '',
-        hostIp: '192.168.1.x',
+        hostIp: fallbackDetectLocalIpHint(),
         port: DEFAULT_LAN_PORT,
         maxPlayers: MAX_PLAYERS_LIMIT,
-        transportKind: 'local-mock',
+        transportKind: 'capacitor-lan',
         mapName: sample.mapName,
         styleMode: sample.styleMode,
         showGrid: true,
@@ -7973,7 +8321,7 @@
         selectedFichaId: 'ficha_seed_ayla',
         hostIp: '',
         port: DEFAULT_LAN_PORT,
-        transportKind: 'local-mock',
+        transportKind: 'capacitor-lan',
       },
     };
   }
@@ -8021,10 +8369,10 @@
       store.session = {
         active: !!(state.room && state.room.active),
         code: state.room?.code || store.session.code || '',
-        hostIp: state.room?.hostIp || store.session.hostIp || '192.168.1.x',
+        hostIp: state.room?.hostIp || store.session.hostIp || fallbackDetectLocalIpHint(),
         port: validateLanPort(state.room?.port ?? store.session.port ?? DEFAULT_LAN_PORT).value,
         maxPlayers: clampMaxPlayers(state.room?.maxPlayers ?? store.session.maxPlayers ?? MAX_PLAYERS_LIMIT),
-        transportKind: store.session.transportKind || 'local-mock',
+        transportKind: normalizeTransportKind(store.session.transportKind),
         mapName: state.mapName || 'Partida',
         gridCols: getMapCols(state),
         gridRows: getMapRows(state),
@@ -8120,6 +8468,9 @@
             enemyLibrary: Array.isArray(parsed.enemyLibrary) ? parsed.enemyLibrary : def.enemyLibrary,
             playerClient: { ...def.playerClient, ...(parsed.playerClient || {}) },
           };
+          store.session.transportKind = normalizeTransportKind(store.session.transportKind);
+          store.playerClient.transportKind = normalizeTransportKind(store.playerClient.transportKind);
+          if (store.session.hostIp === '192.168.1.x') store.session.hostIp = fallbackDetectLocalIpHint();
           return true;
         }
       }
@@ -16728,14 +17079,22 @@
     const portInput = document.getElementById('find-host-port');
     const tSelect = document.getElementById('find-transport-select');
     const errEl = document.getElementById('find-conn-error');
+    const detectStatusEl = document.getElementById('find-ip-detect-status');
     if (errEl) { errEl.textContent = ''; errEl.className = 'validation-msg'; }
     if (ipInput && !ipInput.value.trim() && store.playerClient.hostIp) ipInput.value = store.playerClient.hostIp;
     if (portInput && !portInput.value.trim()) portInput.value = String(store.playerClient.port || DEFAULT_LAN_PORT);
     if (tSelect) {
-      const k = store.playerClient.transportKind || (getSyncService()?.getActiveKind() || 'local-mock');
+      const k = normalizeTransportKind(store.playerClient.transportKind || getSyncService()?.getActiveKind());
+      store.playerClient.transportKind = k;
       tSelect.value = k;
       syncTransportCardSelection('find', k);
     }
+    const candidates = getLocalIpCandidates(store.playerClient.hostIp || ipInput?.value);
+    renderIpCandidateChips('find-ip-candidates', candidates, ipInput, (ip) => {
+      store.playerClient.hostIp = ip;
+      saveStoreNow();
+      if (detectStatusEl) detectStatusEl.textContent = `IP del máster establecida en ${ip}.`;
+    });
     updateLanStatusDisplays();
 
     const latestCode = localStorage.getItem(LATEST_ROOM_KEY) || '';
@@ -16744,15 +17103,15 @@
     const resumeBtn = document.getElementById('btn-find-resume');
 
     if (latestCode && localStorage.getItem(ROOM_PREFIX + latestCode)) {
-      latestBtn.textContent = `Usar sala activa encontrada: ${latestCode}`;
+      latestBtn.textContent = `Usar sala guardada: ${latestCode}`;
       latestBtn.classList.remove('hidden');
       latestBtn.onclick = () => { codeInput.value = latestCode; };
       if (!codeInput.value.trim()) codeInput.value = latestCode;
-      statusEl.textContent = `Sala local ${latestCode} disponible en este dispositivo.`;
+      statusEl.textContent = `Sala guardada offline ${latestCode} disponible en este dispositivo.`;
       statusEl.style.color = 'var(--ok)';
     } else {
       latestBtn.classList.add('hidden');
-      statusEl.textContent = 'Sin sala local abierta. Puedes probar tras crearla en Máster → Crear partida o conectar por IP en Android.';
+      statusEl.textContent = 'Introduce la IP y puerto del máster en tu zona Wi-Fi para conectarte.';
       statusEl.style.color = 'var(--text-muted)';
     }
     resumeBtn.classList.toggle('hidden', !state.playerProfile.joinedRoomCode);
@@ -16902,7 +17261,7 @@
           joinedAt: new Date().toISOString(),
           fichaId: ficha.id,
           tokenId: myTok ? myTok.id : null,
-          source: connectionMeta?.kind || 'local-mock',
+          source: normalizeTransportKind(connectionMeta?.kind),
         });
       }
       data.players = pList;
@@ -16932,8 +17291,42 @@
     }
   }
 
+  document.getElementById('find-host-ip')?.addEventListener('change', (e) => {
+    const val = e.target.value.trim();
+    if (validateLanIp(val).valid) {
+      store.playerClient.hostIp = validateLanIp(val).normalized;
+      fallbackSaveHostIpHint(val);
+      saveStoreNow();
+    }
+  });
+
+  document.getElementById('btn-find-detect-ip')?.addEventListener('click', async () => {
+    const ipInput = document.getElementById('find-host-ip');
+    const statusEl = document.getElementById('find-ip-detect-status');
+    const btn = document.getElementById('btn-find-detect-ip');
+    if (btn) btn.disabled = true;
+    if (statusEl) statusEl.textContent = 'Detectando IP en la red local…';
+    try {
+      const res = await runAutoDetectIp('client', ipInput?.value || store.playerClient.hostIp);
+      if (ipInput && res.ip) {
+        ipInput.value = res.ip;
+        store.playerClient.hostIp = res.ip;
+        saveStoreNow();
+      }
+      renderIpCandidateChips('find-ip-candidates', res.candidates, ipInput, (ip) => {
+        store.playerClient.hostIp = ip;
+        saveStoreNow();
+        if (statusEl) statusEl.textContent = `IP del máster establecida en ${ip}.`;
+      });
+      if (statusEl) statusEl.textContent = res.message;
+      showToast(res.source === 'native' ? `IP detectada: ${res.ip}` : `Sugerencia: ${res.ip}`);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
+
   document.getElementById('find-transport-select').onchange = async (e) => {
-    const kind = e.target.value;
+    const kind = normalizeTransportKind(e.target.value);
     store.playerClient.transportKind = kind;
     saveStoreNow();
     const svc = getSyncService();
@@ -16943,13 +17336,8 @@
     }
     const errEl = document.getElementById('find-conn-error');
     if (errEl) {
-      if (kind === 'capacitor-lan' && !getSyncBridge()?.getCapacitorLanPlugin?.()) {
-        errEl.className = 'validation-msg warn';
-        errEl.textContent = 'Requiere app nativa Android con el plugin DungeonLanSocket para sockets LAN reales.';
-      } else {
-        errEl.textContent = '';
-        errEl.className = 'validation-msg';
-      }
+      errEl.textContent = '';
+      errEl.className = 'validation-msg';
     }
   };
 
@@ -16973,11 +17361,12 @@
     const portCheck = validateLanPort(portRaw);
     if (!portCheck.valid) { setErr(portCheck.error || 'Puerto inválido.'); return; }
 
-    const kind = document.getElementById('find-transport-select').value || 'local-mock';
+    const kind = normalizeTransportKind(document.getElementById('find-transport-select').value);
     const roomCode = document.getElementById('find-room-code').value.trim().toUpperCase() || localStorage.getItem(LATEST_ROOM_KEY) || '';
     store.playerClient.hostIp = ipCheck.normalized;
     store.playerClient.port = portCheck.value;
     store.playerClient.transportKind = kind;
+    fallbackSaveHostIpHint(ipCheck.normalized);
     saveStoreNow();
 
     const svc = getSyncService();
@@ -16992,22 +17381,8 @@
         playerName: ficha.name,
       });
       updateLanStatusDisplays(info);
-      if (info.status === 'requires-native') {
-        setErr('Requiere app nativa Android (plugin Capacitor DungeonLanSocket no disponible en navegador).', 'warn');
-        showToast('Requiere app nativa Android');
-        return;
-      }
       if (info.status === 'error') {
-        setErr(info.detail || 'No se pudo conectar.');
-        return;
-      }
-      if (kind === 'local-mock') {
-        if (!roomCode) {
-          setErr('Simulación Web conectada. Introduce también el código de sala local para entrar.', 'warn');
-          return;
-        }
-        setErr(`Conectado en simulación web a ${ipCheck.normalized}:${portCheck.value}.`, 'ok');
-        enterLocalRoomAsPlayer(roomCode, ficha, { hostIp: ipCheck.normalized, port: portCheck.value, kind });
+        setErr(info.detail || 'El plugin nativo DungeonLanSocket aún no está compilado en android/. El guardado offline sigue activo.', 'warn');
         return;
       }
       if (kind === 'webrtc-lan') {
@@ -17023,11 +17398,11 @@
   };
 
   document.getElementById('btn-find-enter').onclick = () => {
-    const code = document.getElementById('find-room-code').value.trim().toUpperCase();
+    const code = document.getElementById('find-room-code').value.trim().toUpperCase() || localStorage.getItem(LATEST_ROOM_KEY) || '';
     const ficha = getSelectedPlayerFicha();
     if (!ficha) { showToast('Crea y selecciona una ficha de personaje primero'); return; }
-    if (!code) { showToast('Introduce un código de sala'); return; }
-    enterLocalRoomAsPlayer(code, ficha, { kind: 'local-mock' });
+    if (!code) { showToast('No hay sala guardada. Introduce un código de sala o conéctate por IP.'); return; }
+    enterLocalRoomAsPlayer(code, ficha, { kind: 'capacitor-lan', hostIp: store.playerClient.hostIp, port: store.playerClient.port });
   };
 
   function renderMasterLibraryScreen() {
@@ -17155,14 +17530,22 @@
     const hostBtn = document.getElementById('btn-setup-host-lan');
     const errEl = document.getElementById('setup-host-error');
     if (errEl) { errEl.textContent = ''; errEl.className = 'validation-msg'; }
-    if (ipIn && document.activeElement !== ipIn) ipIn.value = store.session.hostIp || getSyncBridge()?.detectLocalIpHint?.() || '192.168.1.x';
+    if (ipIn && document.activeElement !== ipIn) ipIn.value = (store.session.hostIp && !store.session.hostIp.includes('x')) ? store.session.hostIp : fallbackDetectLocalIpHint();
     if (portIn && document.activeElement !== portIn) portIn.value = String(store.session.port || DEFAULT_LAN_PORT);
     if (maxSel) maxSel.value = String(clampMaxPlayers(store.session.maxPlayers ?? MAX_PLAYERS_LIMIT));
     if (tSel) {
-      const k = store.session.transportKind || (getSyncService()?.getActiveKind() || 'local-mock');
+      const k = normalizeTransportKind(store.session.transportKind || getSyncService()?.getActiveKind());
+      store.session.transportKind = k;
       tSel.value = k;
       syncTransportCardSelection('setup', k);
     }
+    const candidates = getLocalIpCandidates(store.session.hostIp || ipIn?.value);
+    const detectStatusEl = document.getElementById('setup-ip-detect-status');
+    renderIpCandidateChips('setup-ip-candidates', candidates, ipIn, (ip) => {
+      store.session.hostIp = ip;
+      saveStoreNow();
+      if (detectStatusEl) detectStatusEl.textContent = `Tu IP configurada: ${ip}.`;
+    });
     if (hostBtn) hostBtn.textContent = setupLanHostActive ? 'Reiniciar Host LAN' : 'Iniciar Host LAN';
     updateLanStatusDisplays();
 
@@ -17218,8 +17601,49 @@
     setupImportPending = true;
     document.getElementById('import-file-input').click();
   };
+  document.getElementById('setup-host-ip')?.addEventListener('change', (e) => {
+    const val = e.target.value.trim();
+    if (validateLanIp(val).valid) {
+      store.session.hostIp = validateLanIp(val).normalized;
+      fallbackSaveHostIpHint(val);
+      saveStoreNow();
+    }
+  });
+
+  document.getElementById('btn-setup-copy-ip')?.addEventListener('click', async () => {
+    const ip = document.getElementById('setup-host-ip')?.value.trim() || store.session.hostIp || fallbackDetectLocalIpHint();
+    const port = validateLanPort(document.getElementById('setup-host-port')?.value ?? store.session.port ?? DEFAULT_LAN_PORT).value;
+    const ok = await copyTextSafe(ip);
+    showToast(ok ? `IP copiada: ${ip} (puerto ${port})` : `No se pudo copiar. Tu IP: ${ip}`);
+  });
+
+  document.getElementById('btn-setup-detect-ip')?.addEventListener('click', async () => {
+    const ipInput = document.getElementById('setup-host-ip');
+    const statusEl = document.getElementById('setup-ip-detect-status');
+    const btn = document.getElementById('btn-setup-detect-ip');
+    if (btn) btn.disabled = true;
+    if (statusEl) statusEl.textContent = 'Buscando tu IP en esta zona Wi-Fi…';
+    try {
+      const res = await runAutoDetectIp('host', ipInput?.value || store.session.hostIp);
+      if (ipInput && res.ip) {
+        ipInput.value = res.ip;
+        store.session.hostIp = res.ip;
+        saveStoreNow();
+      }
+      renderIpCandidateChips('setup-ip-candidates', res.candidates, ipInput, (ip) => {
+        store.session.hostIp = ip;
+        saveStoreNow();
+        if (statusEl) statusEl.textContent = `Tu IP configurada: ${ip}.`;
+      });
+      if (statusEl) statusEl.textContent = res.message;
+      showToast(res.source === 'native' ? `IP detectada: ${res.ip}` : `IP sugerida: ${res.ip}`);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
+
   document.getElementById('setup-transport-select').onchange = async (e) => {
-    const kind = e.target.value;
+    const kind = normalizeTransportKind(e.target.value);
     store.session.transportKind = kind;
     saveStoreNow();
     const svc = getSyncService();
@@ -17229,13 +17653,8 @@
     }
     const errEl = document.getElementById('setup-host-error');
     if (errEl) {
-      if (kind === 'capacitor-lan' && !getSyncBridge()?.getCapacitorLanPlugin?.()) {
-        errEl.className = 'validation-msg warn';
-        errEl.textContent = 'Requiere app nativa Android (plugin Capacitor DungeonLanSocket no detectado en navegador).';
-      } else {
-        errEl.textContent = '';
-        errEl.className = 'validation-msg';
-      }
+      errEl.textContent = '';
+      errEl.className = 'validation-msg';
     }
   };
 
@@ -17252,13 +17671,14 @@
     if (!portCheck.valid) { setErr(portCheck.error || 'Puerto inválido.'); return; }
     const maxPlayers = clampMaxPlayers(document.getElementById('setup-max-players').value);
     const ipRaw = document.getElementById('setup-host-ip').value.trim();
-    const hostIp = ipRaw || '192.168.1.x';
-    if (ipRaw && ipRaw !== '192.168.1.x') {
+    const hostIp = ipRaw || fallbackDetectLocalIpHint();
+    if (ipRaw) {
       const ipCheck = validateLanIp(ipRaw);
       if (!ipCheck.valid) { setErr(ipCheck.error || 'IP local inválida.'); return; }
+      fallbackSaveHostIpHint(ipCheck.normalized);
     }
     const code = setupDraftCode || generateRoomCode();
-    const kind = document.getElementById('setup-transport-select').value || 'local-mock';
+    const kind = normalizeTransportKind(document.getElementById('setup-transport-select').value);
 
     store.session.hostIp = hostIp;
     store.session.port = portCheck.value;
@@ -17275,15 +17695,9 @@
     const info = await svc.startHost({ port: portCheck.value, maxPlayers, roomCode: code, localIp: hostIp });
     updateLanStatusDisplays(info);
 
-    if (info.status === 'requires-native') {
-      setupLanHostActive = false;
-      setErr('Requiere app nativa Android. Usa «Prueba en este dispositivo (Solo simulación)» para probar en navegador.', 'warn');
-      showToast('Requiere app nativa Android');
-      return;
-    }
     if (info.status === 'error') {
       setupLanHostActive = false;
-      setErr(info.detail || 'No se pudo iniciar el Host LAN.');
+      setErr(info.detail || 'El plugin nativo DungeonLanSocket aún no está compilado en android/. El guardado offline sigue activo.', 'warn');
       return;
     }
     setupLanHostActive = true;
@@ -17295,7 +17709,8 @@
   document.getElementById('btn-setup-start').onclick = async () => {
     const portVal = validateLanPort(document.getElementById('setup-host-port')?.value ?? store.session.port ?? DEFAULT_LAN_PORT).value;
     const maxP = clampMaxPlayers(document.getElementById('setup-max-players')?.value ?? store.session.maxPlayers ?? MAX_PLAYERS_LIMIT);
-    const hostIp = document.getElementById('setup-host-ip')?.value.trim() || store.session.hostIp || '192.168.1.x';
+    const hostIp = document.getElementById('setup-host-ip')?.value.trim() || store.session.hostIp || fallbackDetectLocalIpHint();
+    fallbackSaveHostIpHint(hostIp);
     const pickedMap = (store.savedMaps || []).find(m => m.id === setupSelectedMapId);
     if (!pickedMap) {
       showToast('Selecciona un mapa guardado o importa un archivo .json antes de iniciar');
@@ -17309,7 +17724,7 @@
       hostIp,
       port: portVal,
       maxPlayers: maxP,
-      transportKind: document.getElementById('setup-transport-select')?.value || store.session.transportKind || 'local-mock',
+      transportKind: normalizeTransportKind(document.getElementById('setup-transport-select')?.value || store.session.transportKind),
       mapName: chosen.name || chosen.mapName || 'Partida',
       gridCols: getMapCols(chosen),
       gridRows: getMapRows(chosen),
@@ -18041,6 +18456,17 @@
   fitMapToView();
   navigateToScreen('home');
   requestRender();
+  if (window.DungeonTableSync && typeof window.DungeonTableSync.dismissSplashScreen === 'function') {
+    window.DungeonTableSync.dismissSplashScreen();
+  } else {
+    const fallbackSplash = document.getElementById('dt-splash-screen');
+    if (fallbackSplash) {
+      setTimeout(() => {
+        fallbackSplash.classList.add('is-hidden');
+        setTimeout(() => fallbackSplash.remove(), 540);
+      }, 900);
+    }
+  }
 })();
 </script>
 </body>

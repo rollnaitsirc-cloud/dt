@@ -4,7 +4,9 @@ import type {
   ClientAction,
   ClientConfig,
   ConnectedPlayer,
+  DungeonLanSocket,
   HostConfig,
+  IpDetectionResult,
   PartidaTransport,
   SanitizedPlayerState,
   StateDelta,
@@ -30,25 +32,29 @@ export const BROADCAST_CHANNEL_NAME = 'dungeon_table_sync_v1';
 export const DEFAULT_LAN_PORT = 7777;
 export const MAX_PLAYERS_LIMIT = 10;
 
+export const HOST_IP_STORAGE_KEY = 'dungeon_table_host_ip_hint';
+export const LAST_HOST_OCTET_STORAGE_KEY = 'dungeon_table_host_last_octet';
+export const HOTSPOT_IP_CANDIDATES: ReadonlyArray<string> = [
+  '192.168.43.1',
+  '192.168.49.1',
+  '192.168.1.1',
+  '192.168.0.1',
+];
+
 export const TRANSPORT_OPTIONS: ReadonlyArray<{
   kind: TransportKind;
   title: string;
   description: string;
 }> = [
   {
-    kind: 'local-mock',
-    title: 'Prueba en este dispositivo (Solo simulación)',
-    description: 'Para probar la sala en el navegador o AI Studio sin conectar otros equipos.',
-  },
-  {
     kind: 'capacitor-lan',
-    title: 'Wi-Fi Local / IP (App Android)',
-    description: 'Conexión directa por IP y puerto hasta 10 jugadores en la misma zona Wi-Fi (activa al exportar a Android).',
+    title: 'Wi-Fi Local / IP',
+    description: 'Conexión directa por IP y puerto hasta 10 jugadores en la misma zona Wi-Fi o punto de acceso (appId: com.pedro.dungeontable).',
   },
   {
     kind: 'webrtc-lan',
     title: 'Alternativa WebRTC (Avanzado)',
-    description: 'Modo secundario para conexiones directas de navegador.',
+    description: 'Modo secundario para conexiones directas mediante intercambio de señalización local.',
   },
 ];
 
@@ -146,7 +152,7 @@ export function isNativeCapacitorAndroid(): boolean {
   return native && (platform === 'android' || !platform);
 }
 
-export function getCapacitorLanPlugin(): CapacitorLanSocketPlugin | null {
+export function getCapacitorLanPlugin(): DungeonLanSocket | null {
   if (typeof window === 'undefined') return null;
   const plugin = (window as CapacitorWindow).Capacitor?.Plugins?.DungeonLanSocket;
   if (!plugin || typeof plugin.startServer !== 'function' || typeof plugin.connectClient !== 'function') {
@@ -155,11 +161,190 @@ export function getCapacitorLanPlugin(): CapacitorLanSocketPlugin | null {
   return plugin;
 }
 
+export function getDungeonLanSocketStatus(): { available: boolean; isAndroid: boolean; message: string } {
+  const isAndroid = isNativeCapacitorAndroid();
+  const available = Boolean(getCapacitorLanPlugin());
+  if (available) {
+    return { available: true, isAndroid, message: 'Listo para red local' };
+  }
+  if (isAndroid) {
+    return {
+      available: false,
+      isAndroid: true,
+      message: 'Plugin nativo DungeonLanSocket aún no compilado en android/ (com.pedro.dungeontable). Guardado offline activo.',
+    };
+  }
+  return {
+    available: false,
+    isAndroid: false,
+    message: 'Configura la IP y puerto manualmente o pulsa Auto-detectar IP. El modo offline sigue activo.',
+  };
+}
+
+/**
+ * Devuelve una implementación tipada de DungeonLanSocket.
+ * Si el plugin nativo no está compilado en android/, expone errores claros de fallback
+ * sin bloquear el uso offline de la aplicación.
+ */
+export function createDungeonLanSocketAdapter(): DungeonLanSocket {
+  const plugin = getCapacitorLanPlugin();
+  if (plugin) return plugin;
+
+  const fallbackError = (): Error =>
+    new Error(
+      'El plugin nativo DungeonLanSocket aún no está compilado en android/ (com.pedro.dungeontable). Puedes seguir usando tus mapas y partidas en modo offline.',
+    );
+
+  return {
+    async getLocalIpAddress() {
+      const detected = detectLocalIpHint();
+      return {
+        ip: detected,
+        candidates: detectLocalIpCandidates(detected),
+      };
+    },
+    async startServer() {
+      throw fallbackError();
+    },
+    async stopServer() {
+      // noop en fallback offline
+    },
+    async connectClient() {
+      throw fallbackError();
+    },
+    async disconnectClient() {
+      // noop en fallback offline
+    },
+    async broadcast() {
+      throw fallbackError();
+    },
+    async send() {
+      throw fallbackError();
+    },
+    async addListener() {
+      return { remove: () => undefined };
+    },
+  };
+}
+
+export function saveHostIpHint(rawIp: string): void {
+  if (typeof window === 'undefined') return;
+  const check = validateHostIp(rawIp);
+  if (!check.valid) return;
+  try {
+    window.localStorage?.setItem(HOST_IP_STORAGE_KEY, check.normalized);
+    const ipv4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(check.normalized);
+    if (ipv4Match) {
+      window.localStorage?.setItem(LAST_HOST_OCTET_STORAGE_KEY, ipv4Match[4]);
+    }
+  } catch {
+    // noop
+  }
+}
+
+export function detectLocalIpCandidates(savedIp?: string): string[] {
+  const list: string[] = [];
+  const pushValid = (val: string | undefined | null) => {
+    if (!val) return;
+    const trimmed = String(val).trim();
+    if (!trimmed || trimmed === '0.0.0.0' || trimmed.includes('x')) return;
+    if (validateHostIp(trimmed).valid && !list.includes(trimmed)) {
+      list.push(trimmed);
+    }
+  };
+
+  pushValid(savedIp);
+  if (typeof window !== 'undefined') {
+    try {
+      const storedIp = window.localStorage?.getItem(HOST_IP_STORAGE_KEY);
+      pushValid(storedIp);
+      const lastOctet = window.localStorage?.getItem(LAST_HOST_OCTET_STORAGE_KEY);
+      if (lastOctet && /^\d{1,3}$/.test(lastOctet)) {
+        const oct = parseInt(lastOctet, 10);
+        if (oct >= 1 && oct <= 254) {
+          pushValid(`192.168.43.${oct}`);
+          pushValid(`192.168.1.${oct}`);
+        }
+      }
+    } catch {
+      // noop
+    }
+  }
+  for (const cand of HOTSPOT_IP_CANDIDATES) {
+    pushValid(cand);
+  }
+  return list;
+}
+
 export function detectLocalIpHint(): string {
-  if (typeof window === 'undefined') return '127.0.0.1';
-  const saved = window.localStorage?.getItem('dungeon_table_host_ip_hint');
-  if (saved && validateHostIp(saved).valid) return saved;
-  return '192.168.1.x';
+  if (typeof window === 'undefined') return '192.168.43.1';
+  try {
+    const saved = window.localStorage?.getItem(HOST_IP_STORAGE_KEY);
+    if (saved && !saved.includes('x') && validateHostIp(saved).valid) return saved;
+  } catch {
+    // noop
+  }
+  return '192.168.43.1';
+}
+
+export async function autoDetectLocalIp(options?: {
+  role?: 'host' | 'client';
+  savedIp?: string;
+}): Promise<IpDetectionResult> {
+  const role = options?.role || 'host';
+  const plugin = getCapacitorLanPlugin();
+  const baseCandidates = detectLocalIpCandidates(options?.savedIp);
+
+  if (plugin && typeof plugin.getLocalIpAddress === 'function') {
+    try {
+      const res = await plugin.getLocalIpAddress();
+      const nativeIp = String(res?.ip || '').trim();
+      const extraCandidates = Array.isArray(res?.candidates)
+        ? res.candidates.map((c) => String(c || '').trim()).filter((c) => validateHostIp(c).valid)
+        : [];
+      const merged = Array.from(new Set([nativeIp, ...extraCandidates, ...baseCandidates].filter((c) => c && c !== '0.0.0.0' && validateHostIp(c).valid)));
+      if (nativeIp && nativeIp !== '0.0.0.0' && validateHostIp(nativeIp).valid) {
+        saveHostIpHint(nativeIp);
+        return {
+          ip: nativeIp,
+          source: 'native',
+          candidates: merged,
+          message: role === 'host'
+            ? `IP detectada en esta zona Wi-Fi: ${nativeIp}`
+            : `IP de red detectada: ${nativeIp}. Verifica si coincide con la del máster.`,
+        };
+      }
+    } catch {
+      // continuar con sugerencias de localStorage / hotspot
+    }
+  }
+
+  let storedIp = '';
+  if (typeof window !== 'undefined') {
+    try {
+      const raw = window.localStorage?.getItem(HOST_IP_STORAGE_KEY) || '';
+      if (raw && !raw.includes('x') && validateHostIp(raw).valid) storedIp = raw;
+    } catch {
+      // noop
+    }
+  }
+
+  if (storedIp) {
+    return {
+      ip: storedIp,
+      source: 'saved',
+      candidates: baseCandidates,
+      message: `IP sugerida desde tu último uso (${storedIp}). Puedes elegir otro candidato de hotspot o escribirla manualmente.`,
+    };
+  }
+
+  const fallback = baseCandidates[0] || '192.168.43.1';
+  return {
+    ip: fallback,
+    source: 'hotspot-default',
+    candidates: baseCandidates,
+    message: `Sugerencia rápida de hotspot: ${fallback}. Puedes cambiarla manualmente en cualquier momento.`,
+  };
 }
 
 function stripPrivateFields<T extends Record<string, unknown>>(obj: T): T {
@@ -333,7 +518,7 @@ export function sanitizeStateForPlayer(
     maxPlayers: clampMaxPlayers(state.room?.maxPlayers ?? MAX_PLAYERS_LIMIT),
     hostIp: String(state.room?.hostIp || detectLocalIpHint()),
     port: validatePort(state.room?.port ?? DEFAULT_LAN_PORT).value,
-    transport: isNativeCapacitorAndroid() && getCapacitorLanPlugin() ? 'capacitor-lan' : 'local-mock',
+    transport: 'capacitor-lan',
     mapName: String(state.mapName || 'Partida'),
     gridCols: Number.isFinite(Number(state.gridCols)) ? Math.max(10, Math.min(120, Math.round(Number(state.gridCols)))) : 48,
     gridRows: Number.isFinite(Number(state.gridRows)) ? Math.max(10, Math.min(120, Math.round(Number(state.gridRows)))) : 32,
@@ -438,7 +623,7 @@ export class LocalMockTransport extends BaseTransport {
   private seq = 0;
 
   constructor() {
-    super('local-mock', 'Prueba en este dispositivo (Solo simulación)', false);
+    super('capacitor-lan', 'Wi-Fi Local / IP', false);
   }
 
   private ensureChannel(): BroadcastChannel | null {
@@ -545,8 +730,8 @@ export class LocalMockTransport extends BaseTransport {
 
     return this.setStatus({
       status: 'hosting',
-      label: 'Prueba en este dispositivo (Solo simulación)',
-      detail: `Prueba local activa (puerto ${portCheck.value}, máx. ${maxPlayers} jugadores).`,
+      label: 'Wi-Fi Local / IP',
+      detail: `Sala local activa (puerto ${portCheck.value}, máx. ${maxPlayers} jugadores).`,
       hostIp,
       port: portCheck.value,
       maxPlayers,
@@ -573,8 +758,8 @@ export class LocalMockTransport extends BaseTransport {
 
     return this.setStatus({
       status: 'connected',
-      label: 'Prueba en este dispositivo (Solo simulación)',
-      detail: `Conectado en modo simulación a ${ipCheck.normalized}:${portCheck.value}.`,
+      label: 'Wi-Fi Local / IP',
+      detail: `Conectado en modo local a ${ipCheck.normalized}:${portCheck.value}.`,
       hostIp: ipCheck.normalized,
       port: portCheck.value,
       roomCode,
@@ -594,7 +779,7 @@ export class LocalMockTransport extends BaseTransport {
     }
     this.setStatus({
       status: 'disconnected',
-      label: 'Prueba en este dispositivo (Solo simulación)',
+      label: 'Wi-Fi Local / IP',
       detail: 'Sesión local desconectada.',
       connectedCount: 0,
       roomCode: '',
@@ -643,15 +828,22 @@ export class LocalMockTransport extends BaseTransport {
 }
 
 /**
- * Esqueleto listo para conectar con un plugin nativo Android (Capacitor) TCP/UDP o WebSocket LAN.
- * En navegador web sin el plugin nativo, informa claramente "Requiere app nativa Android".
+ * Transporte principal para Wi-Fi Local / IP usando el plugin nativo Android (Capacitor)
+ * `DungeonLanSocket` (appId: com.pedro.dungeontable).
  */
 export class CapacitorLanSocketTransport extends BaseTransport {
   private pluginListeners: CapacitorLanPluginListenerHandle[] = [];
   private role: 'idle' | 'host' | 'client' = 'idle';
 
   constructor() {
-    super('capacitor-lan', 'Wi-Fi Local / IP (App Android)', true);
+    const isAndroid = isNativeCapacitorAndroid();
+    const hasPlugin = Boolean(getCapacitorLanPlugin());
+    super('capacitor-lan', 'Wi-Fi Local / IP', hasPlugin || isAndroid);
+    this.statusInfo.detail = hasPlugin
+      ? 'Listo para red local'
+      : isAndroid
+        ? 'Listo para red local'
+        : 'Listo para configurar IP y puerto (red local).';
   }
 
   private async cleanupListeners(): Promise<void> {
@@ -669,10 +861,10 @@ export class CapacitorLanSocketTransport extends BaseTransport {
     const plugin = getCapacitorLanPlugin();
     if (!plugin) {
       this.setStatus({
-        status: 'requires-native',
-        label: 'Requiere app nativa Android',
-        detail: 'Plugin Capacitor DungeonLanSocket no detectado en navegador. Exporta la app a Android para hostear por LAN real.',
-        isNative: false,
+        status: 'error',
+        label: 'Wi-Fi Local / IP',
+        detail: 'El plugin nativo DungeonLanSocket aún no está compilado en android/ (com.pedro.dungeontable). Tu biblioteca y partidas offline siguen disponibles.',
+        isNative: isNativeCapacitorAndroid(),
       });
       return null;
     }
@@ -749,7 +941,7 @@ export class CapacitorLanSocketTransport extends BaseTransport {
       return this.setStatus({
         status: startRes.active ? 'hosting' : 'error',
         isNative: true,
-        label: 'Wi-Fi Local / IP (App Android)',
+        label: 'Wi-Fi Local / IP',
         detail: `Escuchando en ${startRes.ip || ipRes.ip}:${startRes.port} (máx. ${maxPlayers} jugadores).`,
         hostIp: startRes.ip || ipRes.ip,
         port: startRes.port,
@@ -790,7 +982,7 @@ export class CapacitorLanSocketTransport extends BaseTransport {
       return this.setStatus({
         status: res.connected ? 'connected' : 'error',
         isNative: true,
-        label: 'Wi-Fi Local / IP (App Android)',
+        label: 'Wi-Fi Local / IP',
         detail: res.connected
           ? `Conectado por LAN a ${ipCheck.normalized}:${portCheck.value}.`
           : 'No se pudo establecer conexión LAN con el máster.',
@@ -988,11 +1180,10 @@ export class PartidaSyncService {
 
   constructor(preferredKind?: TransportKind) {
     this.transports = {
-      'local-mock': new LocalMockTransport(),
       'capacitor-lan': new CapacitorLanSocketTransport(),
       'webrtc-lan': new WebRtcLanTransport(),
     };
-    this.activeKind = preferredKind || (isNativeCapacitorAndroid() && getCapacitorLanPlugin() ? 'capacitor-lan' : 'local-mock');
+    this.activeKind = preferredKind === 'webrtc-lan' ? 'webrtc-lan' : 'capacitor-lan';
     this.bindActiveTransport();
   }
 
@@ -1012,14 +1203,23 @@ export class PartidaSyncService {
     return this.transports[this.activeKind];
   }
 
+  getLanSocket(): DungeonLanSocket {
+    return createDungeonLanSocketAdapter();
+  }
+
+  async autoDetectLocalIp(options?: { role?: 'host' | 'client'; savedIp?: string }): Promise<IpDetectionResult> {
+    return autoDetectLocalIp(options);
+  }
+
   getActiveKind(): TransportKind {
     return this.activeKind;
   }
 
   async useTransport(kind: TransportKind): Promise<TransportStatusInfo> {
-    if (kind === this.activeKind) return this.getStatus();
+    const normalizedKind: TransportKind = kind === 'webrtc-lan' ? 'webrtc-lan' : 'capacitor-lan';
+    if (normalizedKind === this.activeKind) return this.getStatus();
     await this.getTransport().disconnect();
-    this.activeKind = kind;
+    this.activeKind = normalizedKind;
     this.bindActiveTransport();
     const status = this.getStatus();
     for (const cb of this.listeners) {
@@ -1037,7 +1237,7 @@ export class PartidaSyncService {
   }
 
   getEnvironmentLabel(): string {
-    return this.isNativeLanReady() ? 'Host Nativo Android' : 'Simulación Web';
+    return this.isNativeLanReady() || isNativeCapacitorAndroid() ? 'Listo para red local' : 'Wi-Fi Local / IP';
   }
 
   async startHost(config: HostConfig): Promise<TransportStatusInfo> {
@@ -1046,12 +1246,8 @@ export class PartidaSyncService {
       maxPlayers: clampMaxPlayers(config.maxPlayers),
       roomCode: sanitizeRoomCode(config.roomCode),
     });
-    if (config.localIp && validateHostIp(config.localIp).valid && typeof window !== 'undefined') {
-      try {
-        window.localStorage.setItem('dungeon_table_host_ip_hint', validateHostIp(config.localIp).normalized);
-      } catch {
-        // noop
-      }
+    if (config.localIp) {
+      saveHostIpHint(config.localIp);
     }
     return info;
   }

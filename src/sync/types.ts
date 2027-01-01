@@ -1,4 +1,4 @@
-export type TransportKind = 'local-mock' | 'capacitor-lan' | 'webrtc-lan';
+export type TransportKind = 'capacitor-lan' | 'webrtc-lan';
 
 export type TransportStatus =
   | 'idle'
@@ -308,16 +308,23 @@ export interface PartidaTransport {
   onEvent(callback: TransportEventCallback): () => void;
 }
 
-export interface CapacitorLanPluginListenerHandle {
+export interface DungeonLanSocketListenerHandle {
   remove: () => Promise<void> | void;
 }
 
+export interface IpDetectionResult {
+  ip: string;
+  source: 'native' | 'saved' | 'hotspot-default';
+  candidates: string[];
+  message: string;
+}
+
 /**
- * Contrato esperado para el plugin nativo Android (Capacitor)
- * registrado en `window.Capacitor.Plugins.DungeonLanSocket`.
+ * Interfaz oficial para el plugin nativo Android (Capacitor)
+ * registrado en `window.Capacitor.Plugins.DungeonLanSocket` (appId: com.pedro.dungeontable).
  */
-export interface CapacitorLanSocketPlugin {
-  getLocalIpAddress?: () => Promise<{ ip: string }>;
+export interface DungeonLanSocket {
+  getLocalIpAddress?: () => Promise<{ ip: string; candidates?: string[] }>;
   startServer(options: { port: number; maxPlayers: number; roomCode: string }): Promise<{ ip?: string; port: number; active: boolean }>;
   stopServer(): Promise<void>;
   connectClient(options: { hostIp: string; port: number; playerFichaId: string; roomCode?: string }): Promise<{ connected: boolean }>;
@@ -327,5 +334,8 @@ export interface CapacitorLanSocketPlugin {
   addListener(
     eventName: 'packet' | 'peerConnected' | 'peerDisconnected' | 'status' | 'error',
     listenerFunc: (data: Record<string, unknown>) => void,
-  ): Promise<CapacitorLanPluginListenerHandle>;
+  ): Promise<DungeonLanSocketListenerHandle>;
 }
+
+export type CapacitorLanPluginListenerHandle = DungeonLanSocketListenerHandle;
+export type CapacitorLanSocketPlugin = DungeonLanSocket;

@@ -44,6 +44,18 @@ jobs:
           fi
           npx cap sync android
 
+      - name: Generate Android Icon & Splash Assets
+        run: |
+          if [ -f "assets/icon.png" ] || [ -f "assets/splash.png" ]; then
+            npx capacitor-assets generate --android \
+              --iconBackgroundColor '#111216' \
+              --iconBackgroundColorDark '#111216' \
+              --splashBackgroundColor '#0C0E0D' \
+              --splashBackgroundColorDark '#0C0E0D'
+          else
+            echo "No assets/icon.png or assets/splash.png found; skipping asset generation."
+          fi
+
       - name: Build Debug APK with Gradle
         working-directory: ./android
         run: |
