@@ -155,7 +155,10 @@ export function isNativeCapacitorAndroid(): boolean {
 export function getCapacitorLanPlugin(): DungeonLanSocket | null {
   if (typeof window === 'undefined') return null;
   const plugin = (window as CapacitorWindow).Capacitor?.Plugins?.DungeonLanSocket;
-  if (!plugin || typeof plugin.startServer !== 'function' || typeof plugin.connectClient !== 'function') {
+  if (!plugin) return null;
+  const hasHost = typeof plugin.startHost === 'function' || typeof plugin.startServer === 'function';
+  const hasClient = typeof plugin.connect === 'function' || typeof plugin.connectClient === 'function';
+  if (!hasHost || !hasClient || typeof plugin.send !== 'function') {
     return null;
   }
   return plugin;
@@ -165,13 +168,13 @@ export function getDungeonLanSocketStatus(): { available: boolean; isAndroid: bo
   const isAndroid = isNativeCapacitorAndroid();
   const available = Boolean(getCapacitorLanPlugin());
   if (available) {
-    return { available: true, isAndroid, message: 'Listo para red local' };
+    return { available: true, isAndroid, message: 'Sockets LAN listos (Wi-Fi Local / IP)' };
   }
   if (isAndroid) {
     return {
       available: false,
       isAndroid: true,
-      message: 'Plugin nativo DungeonLanSocket aún no compilado en android/ (com.pedro.dungeontable). Guardado offline activo.',
+      message: 'Plugin nativo DungeonLanSocket no disponible en esta compilación (com.pedro.dungeontable). Guardado offline activo.',
     };
   }
   return {
@@ -183,7 +186,7 @@ export function getDungeonLanSocketStatus(): { available: boolean; isAndroid: bo
 
 /**
  * Devuelve una implementación tipada de DungeonLanSocket.
- * Si el plugin nativo no está compilado en android/, expone errores claros de fallback
+ * Si el plugin nativo no está disponible en la compilación actual, expone errores claros
  * sin bloquear el uso offline de la aplicación.
  */
 export function createDungeonLanSocketAdapter(): DungeonLanSocket {
@@ -192,25 +195,46 @@ export function createDungeonLanSocketAdapter(): DungeonLanSocket {
 
   const fallbackError = (): Error =>
     new Error(
-      'El plugin nativo DungeonLanSocket aún no está compilado en android/ (com.pedro.dungeontable). Puedes seguir usando tus mapas y partidas en modo offline.',
+      'El plugin nativo DungeonLanSocket no está disponible en este entorno (com.pedro.dungeontable). Puedes seguir usando tus mapas y partidas en modo offline.',
     );
 
   return {
+    async getLocalIp() {
+      const detected = detectLocalIpHint();
+      return {
+        ip: detected,
+        candidates: detectLocalIpCandidates(detected),
+        source: 'fallback',
+      };
+    },
     async getLocalIpAddress() {
       const detected = detectLocalIpHint();
       return {
         ip: detected,
         candidates: detectLocalIpCandidates(detected),
+        source: 'fallback',
       };
+    },
+    async startHost() {
+      throw fallbackError();
     },
     async startServer() {
       throw fallbackError();
     },
+    async stopHost() {
+      // noop en fallback offline
+    },
     async stopServer() {
       // noop en fallback offline
     },
+    async connect() {
+      throw fallbackError();
+    },
     async connectClient() {
       throw fallbackError();
+    },
+    async disconnect() {
+      // noop en fallback offline
     },
     async disconnectClient() {
       // noop en fallback offline
@@ -295,9 +319,10 @@ export async function autoDetectLocalIp(options?: {
   const plugin = getCapacitorLanPlugin();
   const baseCandidates = detectLocalIpCandidates(options?.savedIp);
 
-  if (plugin && typeof plugin.getLocalIpAddress === 'function') {
+  const ipReader = plugin?.getLocalIp?.bind(plugin) || plugin?.getLocalIpAddress?.bind(plugin);
+  if (ipReader) {
     try {
-      const res = await plugin.getLocalIpAddress();
+      const res = await ipReader();
       const nativeIp = String(res?.ip || '').trim();
       const extraCandidates = Array.isArray(res?.candidates)
         ? res.candidates.map((c) => String(c || '').trim()).filter((c) => validateHostIp(c).valid)
@@ -310,7 +335,7 @@ export async function autoDetectLocalIp(options?: {
           source: 'native',
           candidates: merged,
           message: role === 'host'
-            ? `IP detectada en esta zona Wi-Fi: ${nativeIp}`
+            ? `IP real de este dispositivo: ${nativeIp}`
             : `IP de red detectada: ${nativeIp}. Verifica si coincide con la del máster.`,
         };
       }
@@ -834,13 +859,14 @@ export class LocalMockTransport extends BaseTransport {
 export class CapacitorLanSocketTransport extends BaseTransport {
   private pluginListeners: CapacitorLanPluginListenerHandle[] = [];
   private role: 'idle' | 'host' | 'client' = 'idle';
+  private connectedClientIds = new Set<string>();
 
   constructor() {
     const isAndroid = isNativeCapacitorAndroid();
     const hasPlugin = Boolean(getCapacitorLanPlugin());
     super('capacitor-lan', 'Wi-Fi Local / IP', hasPlugin || isAndroid);
     this.statusInfo.detail = hasPlugin
-      ? 'Listo para red local'
+      ? 'Sockets LAN listos (Wi-Fi Local / IP)'
       : isAndroid
         ? 'Listo para red local'
         : 'Listo para configurar IP y puerto (red local).';
@@ -863,7 +889,7 @@ export class CapacitorLanSocketTransport extends BaseTransport {
       this.setStatus({
         status: 'error',
         label: 'Wi-Fi Local / IP',
-        detail: 'El plugin nativo DungeonLanSocket aún no está compilado en android/ (com.pedro.dungeontable). Tu biblioteca y partidas offline siguen disponibles.',
+        detail: 'El plugin nativo DungeonLanSocket no está disponible en este entorno (com.pedro.dungeontable). Tu biblioteca y partidas offline siguen disponibles.',
         isNative: isNativeCapacitorAndroid(),
       });
       return null;
@@ -875,9 +901,10 @@ export class CapacitorLanSocketTransport extends BaseTransport {
     await this.cleanupListeners();
 
     this.pluginListeners.push(
-      await plugin.addListener('packet', (data) => {
+      await plugin.addListener('message', (data) => {
         try {
-          const parsed = typeof data.message === 'string' ? JSON.parse(data.message) : data.message;
+          const raw = data.json ?? data.message;
+          const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
           if (!parsed || typeof parsed !== 'object') return;
           if (parsed.kind === 'delta' && parsed.delta) {
             this.emit({ type: 'state-delta', delta: parsed.delta as StateDelta });
@@ -891,31 +918,67 @@ export class CapacitorLanSocketTransport extends BaseTransport {
     );
 
     this.pluginListeners.push(
-      await plugin.addListener('peerConnected', (data) => {
+      await plugin.addListener('clientConnected', (data) => {
+        const clientId = typeof data.clientId === 'string' ? data.clientId : '';
+        if (clientId) this.connectedClientIds.add(clientId);
+        const rawCount = Number(data.connectedCount);
+        const count = Number.isFinite(rawCount) && rawCount >= 0 ? rawCount : this.connectedClientIds.size || 1;
+        this.setStatus({
+          connectedCount: count,
+          detail: this.role === 'host'
+            ? `Escuchando en ${this.statusInfo.hostIp}:${this.statusInfo.port} (${count} conectado${count === 1 ? '' : 's'}).`
+            : this.statusInfo.detail,
+        });
         const players = Array.isArray(data.players) ? (data.players as ConnectedPlayer[]) : [];
-        this.setStatus({ connectedCount: players.length || this.statusInfo.connectedCount + 1 });
         this.emit({ type: 'player-joined', code: this.statusInfo.roomCode, players });
       }),
     );
 
     this.pluginListeners.push(
-      await plugin.addListener('peerDisconnected', (data) => {
-        const players = Array.isArray(data.players) ? (data.players as ConnectedPlayer[]) : [];
-        this.setStatus({ connectedCount: players.length });
-        this.emit({
-          type: 'player-left',
-          code: this.statusInfo.roomCode,
-          players,
-          playerId: typeof data.playerId === 'string' ? data.playerId : undefined,
-        });
+      await plugin.addListener('disconnected', (data) => {
+        const clientId = typeof data.clientId === 'string' ? data.clientId : undefined;
+        if (clientId) this.connectedClientIds.delete(clientId);
+        const eventRole = typeof data.role === 'string' ? data.role : this.role;
+        const reason = typeof data.reason === 'string' ? data.reason : 'disconnected';
+
+        if (this.role === 'host' && clientId) {
+          const rawCount = Number(data.connectedCount);
+          const count = Number.isFinite(rawCount) && rawCount >= 0 ? rawCount : this.connectedClientIds.size;
+          this.setStatus({
+            connectedCount: count,
+            detail: `Escuchando en ${this.statusInfo.hostIp}:${this.statusInfo.port} (${count} conectado${count === 1 ? '' : 's'}).`,
+          });
+          const players = Array.isArray(data.players) ? (data.players as ConnectedPlayer[]) : [];
+          this.emit({
+            type: 'player-left',
+            code: this.statusInfo.roomCode,
+            players,
+            playerId: clientId,
+          });
+          return;
+        }
+
+        if (eventRole === 'client' || reason === 'host-stopped' || reason === 'server-closed' || reason === 'client-closed') {
+          this.connectedClientIds.clear();
+          this.setStatus({
+            status: 'disconnected',
+            connectedCount: 0,
+            detail: reason === 'server-closed' ? 'El máster cerró la conexión LAN.' : 'Socket LAN cerrado.',
+          });
+          if (this.role === 'client') {
+            this.emit({ type: 'room-closed', code: this.statusInfo.roomCode });
+          }
+        }
       }),
     );
 
     this.pluginListeners.push(
       await plugin.addListener('error', (data) => {
         const message = typeof data.message === 'string' ? data.message : 'Error en socket LAN nativo.';
-        this.setStatus({ status: 'error', detail: message });
         this.emit({ type: 'error', message });
+        if (this.role !== 'host' || data.code === 'HOST_START_FAILED') {
+          this.setStatus({ status: 'error', detail: message });
+        }
       }),
     );
   }
@@ -935,18 +998,42 @@ export class CapacitorLanSocketTransport extends BaseTransport {
 
     try {
       this.role = 'host';
+      this.connectedClientIds.clear();
       await this.bindPluginListeners(plugin);
-      const ipRes = plugin.getLocalIpAddress ? await plugin.getLocalIpAddress() : { ip: detectLocalIpHint() };
-      const startRes = await plugin.startServer({ port: portCheck.value, maxPlayers, roomCode });
+      const startHostFn = plugin.startHost?.bind(plugin) || plugin.startServer?.bind(plugin);
+      if (!startHostFn) throw new Error('Método startHost no disponible en DungeonLanSocket.');
+
+      const startRes = await startHostFn({ port: portCheck.value, maxPlayers, roomCode });
+      let boundIp = String(startRes?.ip || '').trim();
+      if (!boundIp || boundIp === '0.0.0.0') {
+        const readIpFn = plugin.getLocalIp?.bind(plugin) || plugin.getLocalIpAddress?.bind(plugin);
+        if (readIpFn) {
+          try {
+            const ipRes = await readIpFn();
+            if (ipRes?.ip && ipRes.ip !== '0.0.0.0') boundIp = String(ipRes.ip).trim();
+          } catch {
+            // mantener fallback abajo
+          }
+        }
+      }
+      if (!boundIp || boundIp === '0.0.0.0') {
+        boundIp = config.localIp && validateHostIp(config.localIp).valid
+          ? validateHostIp(config.localIp).normalized
+          : detectLocalIpHint();
+      } else {
+        saveHostIpHint(boundIp);
+      }
+
       return this.setStatus({
-        status: startRes.active ? 'hosting' : 'error',
+        status: startRes?.active ? 'hosting' : 'error',
         isNative: true,
         label: 'Wi-Fi Local / IP',
-        detail: `Escuchando en ${startRes.ip || ipRes.ip}:${startRes.port} (máx. ${maxPlayers} jugadores).`,
-        hostIp: startRes.ip || ipRes.ip,
-        port: startRes.port,
+        detail: `Escuchando en ${boundIp}:${startRes?.port || portCheck.value} (máx. ${maxPlayers} jugadores).`,
+        hostIp: boundIp,
+        port: startRes?.port || portCheck.value,
         maxPlayers,
         roomCode,
+        connectedCount: 0,
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'No se pudo iniciar el servidor LAN.';
@@ -973,17 +1060,21 @@ export class CapacitorLanSocketTransport extends BaseTransport {
     try {
       this.role = 'client';
       await this.bindPluginListeners(plugin);
-      const res = await plugin.connectClient({
+      const connectFn = plugin.connect?.bind(plugin) || plugin.connectClient?.bind(plugin);
+      if (!connectFn) throw new Error('Método connect no disponible en DungeonLanSocket.');
+
+      const res = await connectFn({
+        host: ipCheck.normalized,
         hostIp: ipCheck.normalized,
         port: portCheck.value,
         playerFichaId: config.playerFichaId,
         roomCode: config.roomCode ? sanitizeRoomCode(config.roomCode) : undefined,
       });
       return this.setStatus({
-        status: res.connected ? 'connected' : 'error',
+        status: res?.connected ? 'connected' : 'error',
         isNative: true,
         label: 'Wi-Fi Local / IP',
-        detail: res.connected
+        detail: res?.connected
           ? `Conectado por LAN a ${ipCheck.normalized}:${portCheck.value}.`
           : 'No se pudo establecer conexión LAN con el máster.',
         hostIp: ipCheck.normalized,
@@ -1002,26 +1093,34 @@ export class CapacitorLanSocketTransport extends BaseTransport {
     await this.cleanupListeners();
     if (plugin) {
       try {
-        if (this.role === 'host') await plugin.stopServer();
-        else if (this.role === 'client') await plugin.disconnectClient();
+        if (this.role === 'host') {
+          if (plugin.stopHost) await plugin.stopHost();
+          else if (plugin.stopServer) await plugin.stopServer();
+        } else if (this.role === 'client') {
+          if (plugin.disconnect) await plugin.disconnect();
+          else if (plugin.disconnectClient) await plugin.disconnectClient();
+        }
       } catch {
         // noop
       }
     }
+    this.connectedClientIds.clear();
     this.role = 'idle';
     this.setStatus({ status: 'disconnected', detail: 'Socket LAN cerrado.', connectedCount: 0 });
   }
 
   async broadcastStateDelta(delta: StateDelta): Promise<void> {
     const plugin = getCapacitorLanPlugin();
-    if (!plugin) return;
-    await plugin.broadcast({ message: JSON.stringify({ kind: 'delta', delta }) });
+    if (!plugin || this.role !== 'host') return;
+    const json = JSON.stringify({ kind: 'delta', delta });
+    await plugin.send({ json, message: json });
   }
 
   async sendAction(action: ClientAction): Promise<void> {
     const plugin = getCapacitorLanPlugin();
     if (!plugin) return;
-    await plugin.send({ message: JSON.stringify({ kind: 'action', action }) });
+    const json = JSON.stringify({ kind: 'action', action });
+    await plugin.send({ json, message: json });
   }
 }
 
@@ -1253,11 +1352,7 @@ export class PartidaSyncService {
   }
 
   async connectClient(config: ClientConfig): Promise<TransportStatusInfo> {
-    return this.getTransport().connectAsClient({
-      hostIp: config.hostIp,
-      port: config.port,
-      playerFichaId: config.playerFichaId,
-    });
+    return this.getTransport().connectAsClient(config);
   }
 
   async disconnect(): Promise<void> {

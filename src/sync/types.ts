@@ -324,15 +324,20 @@ export interface IpDetectionResult {
  * registrado en `window.Capacitor.Plugins.DungeonLanSocket` (appId: com.pedro.dungeontable).
  */
 export interface DungeonLanSocket {
-  getLocalIpAddress?: () => Promise<{ ip: string; candidates?: string[] }>;
-  startServer(options: { port: number; maxPlayers: number; roomCode: string }): Promise<{ ip?: string; port: number; active: boolean }>;
-  stopServer(): Promise<void>;
-  connectClient(options: { hostIp: string; port: number; playerFichaId: string; roomCode?: string }): Promise<{ connected: boolean }>;
-  disconnectClient(): Promise<void>;
-  broadcast(options: { message: string }): Promise<void>;
-  send(options: { message: string }): Promise<void>;
+  getLocalIp?: () => Promise<{ ip: string; candidates?: string[]; source?: string }>;
+  getLocalIpAddress?: () => Promise<{ ip: string; candidates?: string[]; source?: string }>;
+  startHost?: (options: { port: number; maxPlayers?: number; roomCode?: string }) => Promise<{ ip?: string; candidates?: string[]; port: number; active: boolean }>;
+  startServer?: (options: { port: number; maxPlayers: number; roomCode: string }) => Promise<{ ip?: string; candidates?: string[]; port: number; active: boolean }>;
+  stopHost?: () => Promise<{ stopped?: boolean } | void>;
+  stopServer?: () => Promise<{ stopped?: boolean } | void>;
+  connect?: (options: { host: string; hostIp?: string; port: number; playerFichaId?: string; roomCode?: string }) => Promise<{ connected: boolean; host?: string; port?: number; localIp?: string }>;
+  connectClient?: (options: { hostIp: string; port: number; playerFichaId: string; roomCode?: string }) => Promise<{ connected: boolean; host?: string; port?: number; localIp?: string }>;
+  disconnect?: () => Promise<{ disconnected?: boolean } | void>;
+  disconnectClient?: () => Promise<{ disconnected?: boolean } | void>;
+  broadcast?: (options: { message?: string; json?: string }) => Promise<{ sent?: boolean; recipients?: number } | void>;
+  send: (options: { json?: string; message?: string }) => Promise<{ sent?: boolean; recipients?: number } | void>;
   addListener(
-    eventName: 'packet' | 'peerConnected' | 'peerDisconnected' | 'status' | 'error',
+    eventName: 'message' | 'clientConnected' | 'disconnected' | 'error' | 'packet' | 'peerConnected' | 'peerDisconnected' | 'status',
     listenerFunc: (data: Record<string, unknown>) => void,
   ): Promise<DungeonLanSocketListenerHandle>;
 }

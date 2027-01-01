@@ -4434,6 +4434,7 @@
 
       <div class="panel-divider"></div>
       <button type="button" id="btn-find-connect-ip" class="icon-btn primary" style="min-height:48px;width:100%;font-size:15px;">Conectar por IP</button>
+      <button type="button" id="btn-find-retry" class="ctx-btn hidden" style="min-height:42px;width:100%;border-color:var(--accent);color:var(--accent);">Reintentar conexión</button>
       <button type="button" id="btn-find-enter" class="ctx-btn" style="min-height:42px;width:100%;">Entrar con sala guardada (offline)</button>
       <button type="button" id="btn-find-resume" class="ctx-btn hidden" style="min-height:40px;width:100%;">Volver a la partida abierta</button>
     </div>
@@ -5292,14 +5293,18 @@
               <span style="font-size:11px;color:var(--text-muted);">Estado de red</span>
               <span id="gm-transport-badge" class="lan-badge web">Wi-Fi Local / IP</span>
             </div>
-            <div class="lan-meta-row">
+            <div class="lan-meta-row" style="align-items:center;gap:6px;">
               <span>Host LAN</span>
-              <span id="gm-lan-endpoint" class="mono" style="color:var(--text);">192.168.43.1:7777</span>
+              <span style="display:inline-flex;align-items:center;gap:6px;">
+                <span id="gm-lan-endpoint" class="mono" style="color:var(--text);">192.168.43.1:7777</span>
+                <button type="button" id="btn-gm-copy-ip" class="ctx-btn" style="min-height:26px;padding:0 8px;font-size:11px;">Copiar</button>
+              </span>
             </div>
             <div class="lan-meta-row">
-              <span>Capacidad</span>
+              <span>Clientes</span>
               <span id="gm-lan-capacity" class="mono" style="color:var(--text);">0 / 10</span>
             </div>
+            <div id="gm-lan-status-detail" class="hint-line" style="font-size:11px;">Listo para red local. Guardado offline activo.</div>
           </div>
 
           <div id="gm-room-inactive">
@@ -5324,7 +5329,10 @@
           <div class="section-title"><span>Mapas de la sesión</span></div>
           <p class="hint-line">Cambia o importa mapas JSON sin perder la sala, iniciativa, turnos ni las fichas de jugadores (pasan a la bandeja de colocación sin coste).</p>
           <div id="gm-session-map-list" class="session-map-list"></div>
-          <button id="btn-gm-import-map" class="icon-btn primary" style="min-height:44px;width:100%;">Importar Mapa (.json)</button>
+          <div class="row" style="gap:8px;">
+            <button id="btn-gm-import-map" class="icon-btn primary grow" style="min-height:44px;">Importar (.json)</button>
+            <button id="btn-gm-export-map" class="ctx-btn grow" style="min-height:44px;">Exportar (.json)</button>
+          </div>
           <button id="btn-gm-load-editor" class="ctx-btn" style="min-height:42px;width:100%;">Cargar borrador del Editor</button>
           <button id="btn-gm-goto-editor" class="ctx-btn" style="min-height:38px;width:100%;">Ir a Biblioteca de mapas</button>
         </div>
@@ -7262,21 +7270,31 @@
     el.className = 'lan-badge';
     if (info?.status === 'error') {
       el.classList.add('warn');
-      el.textContent = 'Plugin LAN pendiente';
+      el.textContent = 'Error';
       return;
     }
     if (info?.kind === 'webrtc-lan') {
       el.classList.add('web');
-      el.textContent = 'Alternativa WebRTC';
+      el.textContent = info?.status === 'hosting'
+        ? 'Escuchando'
+        : info?.status === 'connected'
+          ? 'Conectado'
+          : 'Alternativa WebRTC';
       return;
     }
-    if (info?.isNative || isAndroidAppEnv() || info?.status === 'hosting' || info?.status === 'connected') {
+    if (info?.status === 'hosting') {
       el.classList.add('native');
-      el.textContent = info?.status === 'hosting'
-        ? 'Host LAN activo'
-        : info?.status === 'connected'
-          ? 'Conectado por LAN'
-          : 'Listo para red local';
+      el.textContent = 'Escuchando';
+      return;
+    }
+    if (info?.status === 'connected') {
+      el.classList.add('native');
+      el.textContent = 'Conectado';
+      return;
+    }
+    if (info?.isNative || isAndroidAppEnv()) {
+      el.classList.add('native');
+      el.textContent = 'Listo para red local';
       return;
     }
     el.classList.add('web');
@@ -7301,7 +7319,7 @@
     });
 
     const maxP = clampMaxPlayers(info.maxPlayers || store?.session?.maxPlayers || state.room?.maxPlayers || MAX_PLAYERS_LIMIT);
-    const countP = (state.room?.players?.length ?? info.connectedCount ?? 0);
+    const countP = Math.max(state.room?.players?.length || 0, info.connectedCount || 0);
     const hostIp = info.hostIp || store?.session?.hostIp || state.room?.hostIp || fallbackDetectLocalIpHint();
     const port = validateLanPort(info.port || store?.session?.port || state.room?.port || DEFAULT_LAN_PORT).value;
 
@@ -7311,13 +7329,25 @@
     applyTransportBadge(document.getElementById('player-transport-badge'), info);
 
     const setupCnt = document.getElementById('setup-connected-count');
-    if (setupCnt) setupCnt.textContent = `${countP} / ${maxP} jugadores`;
+    if (setupCnt) setupCnt.textContent = `${countP} / ${maxP} clientes`;
     const setupDetail = document.getElementById('setup-transport-detail');
     if (setupDetail) setupDetail.textContent = `Estado: ${info.detail || (isAndroid ? 'Listo para red local' : info.label)}`;
     const gmEnd = document.getElementById('gm-lan-endpoint');
     if (gmEnd) gmEnd.textContent = `${hostIp}:${port}`;
     const gmCap = document.getElementById('gm-lan-capacity');
     if (gmCap) gmCap.textContent = `${countP} / ${maxP}`;
+    const gmDetail = document.getElementById('gm-lan-status-detail');
+    if (gmDetail) {
+      gmDetail.textContent = info.detail || (info.status === 'hosting'
+        ? `Escuchando en ${hostIp}:${port}`
+        : 'Guardado offline activo.');
+    }
+    const retryBtn = document.getElementById('btn-find-retry');
+    if (retryBtn && (info.status === 'error' || info.status === 'disconnected')) {
+      retryBtn.classList.remove('hidden');
+    } else if (retryBtn && info.status === 'connected') {
+      retryBtn.classList.add('hidden');
+    }
     const plEnd = document.getElementById('player-lan-endpoint');
     if (plEnd) {
       const cIp = store?.playerClient?.hostIp || '';
@@ -7414,7 +7444,15 @@
         if (d.code && state.playerProfile.joinedRoomCode && d.code !== state.playerProfile.joinedRoomCode) return;
         if (d.targetPlayerId && d.targetPlayerId !== state.playerProfile.id) return;
         if (d.type === 'full-snapshot' && d.snapshot) {
+          if (d.snapshot.code) state.playerProfile.joinedRoomCode = d.snapshot.code;
           applySanitizedPayloadToPlayer(d.snapshot);
+          const findScreen = document.getElementById('screen-player-find');
+          if (findScreen && !findScreen.classList.contains('hidden')) {
+            navigateToScreen('player-table');
+            resizeCanvas();
+            fitMapToView();
+            showToast(`Mapa sincronizado: ${d.snapshot.mapName || 'Partida'}`);
+          }
         } else if (d.type === 'room-closed') {
           showToast('El máster cerró la sala');
           state.playerProfile.joinedRoomCode = '';
@@ -7458,16 +7496,51 @@
           showToast(`Aviso de caída: ${act.playerName} (${dice}d6)`);
         } else if (act.type === 'end-turn-request') {
           receivePlayerEndTurnRequest(act);
+        } else if (act.type === 'join' || act.type === 'request-sync') {
+          if (act.type === 'join' && act.playerId && state.room) {
+            if (!Array.isArray(state.room.players)) state.room.players = [];
+            const exists = state.room.players.some(p => p.id === act.playerId);
+            if (!exists && state.room.players.length < clampMaxPlayers(state.room.maxPlayers ?? MAX_PLAYERS_LIMIT)) {
+              const f = act.ficha || {};
+              state.room.players.push({
+                id: act.playerId,
+                name: act.playerName || f.name || 'Jugador',
+                initials: f.initials || initialsOf(act.playerName || f.name || 'J'),
+                color: f.color || '#d9a441',
+                size: f.size || 1,
+                image: f.image || '',
+                simulated: false,
+                placed: false,
+                joinedAt: new Date().toISOString(),
+                fichaId: act.playerFichaId || f.id || null,
+                tokenId: null,
+                source: 'capacitor-lan',
+              });
+              scheduleAutosave();
+              renderRoomPanel();
+            }
+          }
+          pushRoomSnapshotIfActive();
+          updateLanStatusDisplays();
         }
       } else if (ev.type === 'player-joined' && state.appMode === 'gm') {
         if (!ev.code || ev.code === state.room?.code) {
-          state.room.players = ev.players.slice(0, clampMaxPlayers(state.room.maxPlayers ?? MAX_PLAYERS_LIMIT));
-          scheduleAutosave(); renderRoomPanel(); updateLanStatusDisplays();
+          if (Array.isArray(ev.players) && ev.players.length) {
+            state.room.players = ev.players.slice(0, clampMaxPlayers(state.room.maxPlayers ?? MAX_PLAYERS_LIMIT));
+          }
+          scheduleAutosave();
+          renderRoomPanel();
+          pushRoomSnapshotIfActive();
+          updateLanStatusDisplays();
         }
       } else if (ev.type === 'player-left' && state.appMode === 'gm') {
         if (!ev.code || ev.code === state.room?.code) {
-          state.room.players = ev.players || [];
-          scheduleAutosave(); renderRoomPanel(); updateLanStatusDisplays();
+          if (Array.isArray(ev.players) && ev.players.length) {
+            state.room.players = ev.players;
+          }
+          scheduleAutosave();
+          renderRoomPanel();
+          updateLanStatusDisplays();
         }
       } else if (ev.type === 'error') {
         showToast(ev.message || 'Error de conexión LAN');
@@ -14826,6 +14899,7 @@
   document.getElementById('btn-gm-switch-map')?.addEventListener('click', () => openModal('modal-gm-switch-map'));
   document.getElementById('btn-quick-import-map').onclick = () => document.getElementById('import-file-input').click();
   document.getElementById('btn-gm-import-map').onclick = () => document.getElementById('import-file-input').click();
+  document.getElementById('btn-gm-export-map')?.addEventListener('click', exportMapJsonFile);
   document.getElementById('btn-modal-gm-import-json')?.addEventListener('click', () => document.getElementById('import-file-input').click());
 
   function loadMapPreservingSession(src, label = '') {
@@ -15059,6 +15133,14 @@
     if (lbl && state.appMode === 'gm') lbl.textContent = `Mesa · ${code}`;
     showToast(`Sala creada: ${code}`);
   };
+  document.getElementById('btn-gm-copy-ip')?.addEventListener('click', async () => {
+    const endpoint = document.getElementById('gm-lan-endpoint')?.textContent?.trim() || '';
+    const ipOnly = endpoint.split(':')[0] || store?.session?.hostIp || '';
+    if (!ipOnly) return;
+    await copyTextSafe(ipOnly);
+    showToast(`IP copiada: ${ipOnly}`);
+  });
+
   document.getElementById('btn-gm-copy-code').onclick = async () => {
     if (!state.room?.code) return;
     try {
@@ -17382,9 +17464,11 @@
       });
       updateLanStatusDisplays(info);
       if (info.status === 'error') {
-        setErr(info.detail || 'El plugin nativo DungeonLanSocket aún no está compilado en android/. El guardado offline sigue activo.', 'warn');
+        document.getElementById('btn-find-retry')?.classList.remove('hidden');
+        setErr(info.detail || 'Error al conectar por LAN. Verifica IP/puerto o continúa en modo offline.', 'warn');
         return;
       }
+      document.getElementById('btn-find-retry')?.classList.add('hidden');
       if (kind === 'webrtc-lan') {
         setErr(info.detail || 'Esperando señalización local WebRTC.', 'ok');
         showToast('Canal WebRTC preparado');
@@ -17392,10 +17476,59 @@
       }
       setErr(`Conectado por LAN a ${ipCheck.normalized}:${portCheck.value}.`, 'ok');
       showToast(`Conectado a ${ipCheck.normalized}:${portCheck.value}`);
+      await svc.sendAction({
+        type: 'join',
+        code: roomCode,
+        playerId: store.playerClient.id,
+        playerFichaId: ficha.id,
+        playerName: ficha.name,
+        ficha: {
+          id: ficha.id,
+          name: ficha.name,
+          initials: ficha.initials || initialsOf(ficha.name),
+          color: ficha.color,
+          size: ficha.size || 1,
+          image: ficha.image || '',
+        },
+        sentAt: new Date().toISOString(),
+      });
+      await svc.sendAction({
+        type: 'request-sync',
+        code: roomCode,
+        playerId: store.playerClient.id,
+        playerFichaId: ficha.id,
+        playerName: ficha.name,
+        sentAt: new Date().toISOString(),
+      });
+      state.appMode = 'player';
+      state.playerProfile = {
+        id: store.playerClient.id,
+        name: ficha.name,
+        color: ficha.color,
+        size: ficha.size || 1,
+        tokenId: state.playerProfile?.tokenId || '',
+        fichaId: ficha.id,
+        joinedRoomCode: roomCode || '',
+        speeds: normalizeSpeeds(ficha.speeds),
+        speedMod: parseInt(ficha.speedMod, 10) || 0,
+        elevationFt: parseInt(ficha.elevationFt, 10) || 0,
+        image: ficha.image || '',
+        imgZoom: Number(ficha.imgZoom) || 1,
+        imgX: Number(ficha.imgX) || 0,
+        imgY: Number(ficha.imgY) || 0,
+      };
+      if (roomCode && localStorage.getItem(ROOM_PREFIX + roomCode)) {
+        enterLocalRoomAsPlayer(roomCode, ficha, { kind: 'capacitor-lan', hostIp: ipCheck.normalized, port: portCheck.value });
+      }
     } else {
       setErr('Servicio de sincronización aún cargando, intenta de nuevo.', 'warn');
+      document.getElementById('btn-find-retry')?.classList.remove('hidden');
     }
   };
+
+  document.getElementById('btn-find-retry')?.addEventListener('click', () => {
+    document.getElementById('btn-find-connect-ip')?.click();
+  });
 
   document.getElementById('btn-find-enter').onclick = () => {
     const code = document.getElementById('find-room-code').value.trim().toUpperCase() || localStorage.getItem(LATEST_ROOM_KEY) || '';
@@ -17548,6 +17681,22 @@
     });
     if (hostBtn) hostBtn.textContent = setupLanHostActive ? 'Reiniciar Host LAN' : 'Iniciar Host LAN';
     updateLanStatusDisplays();
+    const svc = getSyncService();
+    if (svc?.isNativeLanReady?.() && ipIn) {
+      svc.autoDetectLocalIp({ role: 'host', savedIp: store.session.hostIp }).then((res) => {
+        if (res?.source === 'native' && res.ip && document.activeElement !== ipIn) {
+          ipIn.value = res.ip;
+          store.session.hostIp = res.ip;
+          saveStoreNow();
+          renderIpCandidateChips('setup-ip-candidates', res.candidates, ipIn, (ip) => {
+            store.session.hostIp = ip;
+            saveStoreNow();
+            if (detectStatusEl) detectStatusEl.textContent = `Tu IP configurada: ${ip}.`;
+          });
+          if (detectStatusEl) detectStatusEl.textContent = res.message;
+        }
+      }).catch(() => {});
+    }
 
     const resumeBtn = document.getElementById('btn-setup-resume');
     resumeBtn.classList.toggle('hidden', !store.session.active);
@@ -17697,13 +17846,19 @@
 
     if (info.status === 'error') {
       setupLanHostActive = false;
-      setErr(info.detail || 'El plugin nativo DungeonLanSocket aún no está compilado en android/. El guardado offline sigue activo.', 'warn');
+      setErr(info.detail || 'No se pudo iniciar el servidor LAN. El guardado offline sigue activo.', 'warn');
       return;
     }
     setupLanHostActive = true;
+    if (info.hostIp && info.hostIp !== '0.0.0.0') {
+      store.session.hostIp = info.hostIp;
+      const ipInputEl = document.getElementById('setup-host-ip');
+      if (ipInputEl) ipInputEl.value = info.hostIp;
+      saveStoreNow();
+    }
     document.getElementById('btn-setup-host-lan').textContent = 'Reiniciar Host LAN';
-    setErr(info.detail || `Host activo en puerto ${portCheck.value}.`, 'ok');
-    showToast(`Host LAN activo · ${code} (puerto ${portCheck.value})`);
+    setErr(info.detail || `Host activo en ${info.hostIp || hostIp}:${info.port || portCheck.value}.`, 'ok');
+    showToast(`Host LAN activo · ${info.hostIp || hostIp}:${info.port || portCheck.value}`);
   };
 
   document.getElementById('btn-setup-start').onclick = async () => {

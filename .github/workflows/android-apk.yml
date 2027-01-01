@@ -44,6 +44,9 @@ jobs:
           fi
           npx cap sync android
 
+      - name: Inject Native DungeonLanSocket Plugin & Permissions
+        run: node scripts/apply-android-lan-plugin.mjs
+
       - name: Generate Android Icon & Splash Assets
         run: |
           if [ -f "assets/icon.png" ] || [ -f "assets/splash.png" ]; then
