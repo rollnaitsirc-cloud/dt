@@ -1,0 +1,6 @@
+{
+  "name": "Dungeon Table",
+  "description": "Mesa virtual de rol táctica con estilo dibujado a mano, editor de mapas por capas, tokens con medición 5/10, iniciativa, dados y guardado local.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,1158 @@
+import type {
+  CapacitorLanPluginListenerHandle,
+  CapacitorLanSocketPlugin,
+  ClientAction,
+  ClientConfig,
+  ConnectedPlayer,
+  HostConfig,
+  PartidaTransport,
+  SanitizedPlayerState,
+  StateDelta,
+  SyncFicha,
+  SyncFloor,
+  SyncGameState,
+  SyncInitiativeEntry,
+  SyncMapObject,
+  SyncPendingEndTurn,
+  TransportEvent,
+  TransportEventCallback,
+  TransportKind,
+  TransportStatus,
+  TransportStatusInfo,
+} from './types';
+import { isFichaInvisible, isFichaStealthed, isFichaVisibleToPlayer } from '../engine/fichaRules';
+
+export { isFichaInvisible, isFichaStealthed, isFichaVisibleToPlayer };
+
+export const ROOM_PREFIX = 'dungeon_table_room_';
+export const LATEST_ROOM_KEY = 'dungeon_table_latest_room_code';
+export const BROADCAST_CHANNEL_NAME = 'dungeon_table_sync_v1';
+export const DEFAULT_LAN_PORT = 7777;
+export const MAX_PLAYERS_LIMIT = 10;
+
+export const TRANSPORT_OPTIONS: ReadonlyArray<{
+  kind: TransportKind;
+  title: string;
+  description: string;
+}> = [
+  {
+    kind: 'local-mock',
+    title: 'Prueba en este dispositivo (Solo simulación)',
+    description: 'Para probar la sala en el navegador o AI Studio sin conectar otros equipos.',
+  },
+  {
+    kind: 'capacitor-lan',
+    title: 'Wi-Fi Local / IP (App Android)',
+    description: 'Conexión directa por IP y puerto hasta 10 jugadores en la misma zona Wi-Fi (activa al exportar a Android).',
+  },
+  {
+    kind: 'webrtc-lan',
+    title: 'Alternativa WebRTC (Avanzado)',
+    description: 'Modo secundario para conexiones directas de navegador.',
+  },
+];
+
+const PRIVATE_KEYS = new Set([
+  'dmNotes',
+  'gmNotes',
+  'secretNote',
+  'secretNotes',
+  'hiddenNote',
+  'privateNote',
+  'gmOnly',
+  'ac',
+  'ca',
+  'armorClass',
+  'dmAc',
+  'resistances',
+  'vulnerabilities',
+  'immunities',
+  'weaknesses',
+  'allowDeadMove',
+  'moveOverride',
+  'enemyNotes',
+  'npcAttitude',
+  'attitude',
+  'npcNotes',
+  'visibleToPlayerIds',
+]);
+const DEFAULT_LAYER_ORDER = ['terrain', 'walls', 'furniture', 'secrets', 'traps', 'tokens'];
+const SAFE_HOSTNAME_RE = /^(localhost|[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)*\.local)$/;
+
+export function clampMaxPlayers(value: unknown): number {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return MAX_PLAYERS_LIMIT;
+  return Math.max(1, Math.min(MAX_PLAYERS_LIMIT, Math.floor(n)));
+}
+
+export function validatePort(port: number | string): { valid: boolean; value: number; error?: string } {
+  const parsed = typeof port === 'number' ? port : parseInt(String(port).trim(), 10);
+  if (!Number.isFinite(parsed) || !Number.isInteger(parsed)) {
+    return { valid: false, value: DEFAULT_LAN_PORT, error: 'El puerto debe ser un número entero.' };
+  }
+  if (parsed < 1024 || parsed > 65535) {
+    return { valid: false, value: DEFAULT_LAN_PORT, error: 'Usa un puerto entre 1024 y 65535.' };
+  }
+  return { valid: true, value: parsed };
+}
+
+export function validateHostIp(rawIp: string): { valid: boolean; normalized: string; error?: string } {
+  const normalized = String(rawIp || '').trim();
+  if (!normalized) {
+    return { valid: false, normalized: '', error: 'Introduce la IP local del máster.' };
+  }
+  if (/[\s/\\?#:]/.test(normalized)) {
+    return { valid: false, normalized: '', error: 'Escribe solo la IP o host, sin protocolo ni puerto.' };
+  }
+  const ipv4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(normalized);
+  if (ipv4Match) {
+    const octets = ipv4Match.slice(1).map((x) => parseInt(x, 10));
+    if (octets.every((o) => o >= 0 && o <= 255)) {
+      return { valid: true, normalized: octets.join('.') };
+    }
+    return { valid: false, normalized: '', error: 'IPv4 inválida (cada bloque debe ir de 0 a 255).' };
+  }
+  if (SAFE_HOSTNAME_RE.test(normalized)) {
+    return { valid: true, normalized: normalized.toLowerCase() };
+  }
+  return { valid: false, normalized: '', error: 'IP no válida. Ejemplo: 192.168.1.42' };
+}
+
+export function sanitizeRoomCode(rawCode: string): string {
+  return String(rawCode || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9-]/g, '')
+    .slice(0, 12);
+}
+
+interface CapacitorWindow extends Window {
+  Capacitor?: {
+    isNativePlatform?: () => boolean;
+    getPlatform?: () => string;
+    Plugins?: {
+      DungeonLanSocket?: CapacitorLanSocketPlugin;
+      [key: string]: unknown;
+    };
+  };
+}
+
+export function isNativeCapacitorAndroid(): boolean {
+  if (typeof window === 'undefined') return false;
+  const cap = (window as CapacitorWindow).Capacitor;
+  if (!cap) return false;
+  const platform = typeof cap.getPlatform === 'function' ? cap.getPlatform() : '';
+  const native = typeof cap.isNativePlatform === 'function' ? cap.isNativePlatform() : false;
+  return native && (platform === 'android' || !platform);
+}
+
+export function getCapacitorLanPlugin(): CapacitorLanSocketPlugin | null {
+  if (typeof window === 'undefined') return null;
+  const plugin = (window as CapacitorWindow).Capacitor?.Plugins?.DungeonLanSocket;
+  if (!plugin || typeof plugin.startServer !== 'function' || typeof plugin.connectClient !== 'function') {
+    return null;
+  }
+  return plugin;
+}
+
+export function detectLocalIpHint(): string {
+  if (typeof window === 'undefined') return '127.0.0.1';
+  const saved = window.localStorage?.getItem('dungeon_table_host_ip_hint');
+  if (saved && validateHostIp(saved).valid) return saved;
+  return '192.168.1.x';
+}
+
+function stripPrivateFields<T extends Record<string, unknown>>(obj: T): T {
+  const clean: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(obj)) {
+    if (PRIVATE_KEYS.has(key)) continue;
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      clean[key] = stripPrivateFields(value as Record<string, unknown>);
+    } else if (Array.isArray(value)) {
+      clean[key] = value.map((item) =>
+        item && typeof item === 'object' && !Array.isArray(item)
+          ? stripPrivateFields(item as Record<string, unknown>)
+          : item,
+      );
+    } else {
+      clean[key] = value;
+    }
+  }
+  return clean as T;
+}
+
+export function isTrapVisibleToPlayer(obj: SyncMapObject, revealedSet: Set<string>): boolean {
+  if (obj.layer !== 'traps') return true;
+  if (obj.triggered === true) return true;
+  if (obj.revealed === true) return true;
+  if (obj.id && revealedSet.has(obj.id)) return true;
+  return false;
+}
+
+function sanitizeObjectsForPlayer(
+  objects: SyncMapObject[] | undefined,
+  revealedSet: Set<string>,
+): SyncMapObject[] {
+  if (!Array.isArray(objects)) return [];
+  const safe: SyncMapObject[] = [];
+  for (const raw of objects) {
+    if (!raw || typeof raw !== 'object') continue;
+    if (raw.layer === 'secrets') continue;
+    if (raw.layer === 'traps' && !isTrapVisibleToPlayer(raw, revealedSet)) continue;
+    safe.push(stripPrivateFields(raw));
+  }
+  return safe;
+}
+
+function sanitizeFichasForPlayer(
+  fichas: SyncFicha[] | undefined,
+  viewerPlayerId?: string,
+  viewerFichaId?: string,
+): { safe: SyncFicha[]; hiddenIds: Set<string> } {
+  const hiddenIds = new Set<string>();
+  if (!Array.isArray(fichas)) return { safe: [], hiddenIds };
+  const safe: SyncFicha[] = [];
+  for (const f of fichas) {
+    if (!f || typeof f !== 'object' || !f.id) continue;
+    if (!isFichaVisibleToPlayer(f, viewerPlayerId, viewerFichaId)) {
+      hiddenIds.add(f.id);
+      continue;
+    }
+    safe.push(stripPrivateFields(f));
+  }
+  return { safe, hiddenIds };
+}
+
+function sanitizeInitiativeForPlayer(
+  entries: SyncInitiativeEntry[] | undefined,
+  hiddenIds: Set<string>,
+): SyncInitiativeEntry[] {
+  if (!Array.isArray(entries)) return [];
+  return entries
+    .filter((e): e is SyncInitiativeEntry => Boolean(e && typeof e === 'object' && (!e.tokenId || !hiddenIds.has(String(e.tokenId)))))
+    .map((e) => stripPrivateFields(e));
+}
+
+export function collectRevealedTrapIds(
+  state: SyncGameState,
+  extraIds: Iterable<string> = [],
+): string[] {
+  const set = new Set<string>();
+  for (const id of extraIds) {
+    if (typeof id === 'string' && id) set.add(id);
+  }
+  if (Array.isArray(state.revealedTrapIds)) {
+    for (const id of state.revealedTrapIds) {
+      if (typeof id === 'string' && id) set.add(id);
+    }
+  }
+  const scanObjects = (objs?: SyncMapObject[]) => {
+    if (!Array.isArray(objs)) return;
+    for (const o of objs) {
+      if (o && o.layer === 'traps' && (o.revealed === true || o.triggered === true) && o.id) {
+        set.add(o.id);
+      }
+    }
+  };
+  scanObjects(state.objects);
+  if (Array.isArray(state.floors)) {
+    for (const floor of state.floors) {
+      scanObjects(floor?.objects);
+    }
+  }
+  return Array.from(set);
+}
+
+/**
+ * Serialización estricta del estado para clientes Jugador.
+ * Nunca incluye la capa `secrets`, trampas ocultas, datos privados del Máster
+ * ni fichas invisibles o en sigilo/sorpresa no descubiertas o autorizadas para ese jugador.
+ */
+export function sanitizeStateForPlayer(
+  state: SyncGameState,
+  revealedTrapIds: Iterable<string> = [],
+  viewerPlayerId?: string,
+  viewerFichaId?: string,
+): SanitizedPlayerState {
+  const revealedList = collectRevealedTrapIds(state, revealedTrapIds);
+  const revealedSet = new Set<string>(revealedList);
+
+  const safeFloors: SyncFloor[] = Array.isArray(state.floors)
+    ? state.floors.map((floor) => ({
+        id: String(floor.id || 'floor_0'),
+        name: String(floor.name || 'Planta Baja'),
+        heightFt: Number(floor.heightFt) || 10,
+        objects: sanitizeObjectsForPlayer(floor.objects, revealedSet),
+        tokens: sanitizeFichasForPlayer(floor.tokens, viewerPlayerId, viewerFichaId).safe,
+      }))
+    : [];
+
+  const safePlayers: ConnectedPlayer[] = Array.isArray(state.room?.players)
+    ? state.room!.players.slice(0, MAX_PLAYERS_LIMIT).map((p) =>
+        stripPrivateFields({
+          id: String(p.id),
+          name: String(p.name || 'Jugador'),
+          simulated: Boolean(p.simulated),
+          joinedAt: String(p.joinedAt || new Date().toISOString()),
+          fichaId: p.fichaId ?? p.tokenId ?? null,
+          tokenId: p.tokenId ?? p.fichaId ?? null,
+          source: p.source,
+          initials: p.initials ? String(p.initials) : undefined,
+          color: p.color ? String(p.color) : undefined,
+          size: Number.isFinite(Number(p.size)) ? Number(p.size) : undefined,
+          image: p.image ? String(p.image) : undefined,
+          imgZoom: Number.isFinite(Number(p.imgZoom)) ? Number(p.imgZoom) : undefined,
+          imgX: Number.isFinite(Number(p.imgX)) ? Number(p.imgX) : undefined,
+          imgY: Number.isFinite(Number(p.imgY)) ? Number(p.imgY) : undefined,
+          placed: typeof p.placed === 'boolean' ? p.placed : undefined,
+        }),
+      )
+    : [];
+
+  const activeTokensSan = sanitizeFichasForPlayer(state.tokens, viewerPlayerId, viewerFichaId);
+  const safeRevealedAreas = Array.isArray(state.revealedAreas)
+    ? state.revealedAreas
+        .filter((a) => a && typeof a === 'object' && (!a.playerId || !viewerPlayerId || a.playerId === viewerPlayerId))
+        .map((a) => stripPrivateFields(a as unknown as Record<string, unknown>) as unknown as NonNullable<SyncGameState['revealedAreas']>[number])
+    : [];
+
+  const safePendingEndTurn: SyncPendingEndTurn | null =
+    state.pendingEndTurn && typeof state.pendingEndTurn === 'object'
+      ? {
+          playerId: state.pendingEndTurn.playerId ? String(state.pendingEndTurn.playerId) : undefined,
+          fichaId: state.pendingEndTurn.fichaId ? String(state.pendingEndTurn.fichaId) : null,
+          playerName: String(state.pendingEndTurn.playerName || 'Jugador'),
+          requestedAt: String(state.pendingEndTurn.requestedAt || new Date().toISOString()),
+        }
+      : null;
+
+  return {
+    code: sanitizeRoomCode(state.room?.code || ''),
+    updatedAt: new Date().toISOString(),
+    players: safePlayers,
+    maxPlayers: clampMaxPlayers(state.room?.maxPlayers ?? MAX_PLAYERS_LIMIT),
+    hostIp: String(state.room?.hostIp || detectLocalIpHint()),
+    port: validatePort(state.room?.port ?? DEFAULT_LAN_PORT).value,
+    transport: isNativeCapacitorAndroid() && getCapacitorLanPlugin() ? 'capacitor-lan' : 'local-mock',
+    mapName: String(state.mapName || 'Partida'),
+    gridCols: Number.isFinite(Number(state.gridCols)) ? Math.max(10, Math.min(120, Math.round(Number(state.gridCols)))) : 48,
+    gridRows: Number.isFinite(Number(state.gridRows)) ? Math.max(10, Math.min(120, Math.round(Number(state.gridRows)))) : 32,
+    styleMode: state.styleMode === 'color' ? 'color' : 'bw',
+    showGrid: state.showGrid !== false,
+    showSubgrid: Boolean(state.showSubgrid),
+    layerOrder:
+      Array.isArray(state.layerOrder) && state.layerOrder.length
+        ? state.layerOrder.filter((l) => typeof l === 'string')
+        : [...DEFAULT_LAYER_ORDER],
+    floors: safeFloors,
+    activeFloorId: String(state.activeFloorId || safeFloors[0]?.id || 'floor_0'),
+    objects: sanitizeObjectsForPlayer(state.objects, revealedSet),
+    tokens: activeTokensSan.safe,
+    initiative: sanitizeInitiativeForPlayer(state.initiative, activeTokensSan.hiddenIds),
+    round: Math.max(1, Number(state.round) || 1),
+    turnIndex: Math.max(0, Number(state.turnIndex) || 0),
+    revealedTrapIds: revealedList,
+    revealedAreas: safeRevealedAreas,
+    pendingEndTurn: safePendingEndTurn,
+  };
+}
+
+class BaseTransport implements PartidaTransport {
+  readonly kind: TransportKind;
+  protected listeners = new Set<TransportEventCallback>();
+  protected statusInfo: TransportStatusInfo;
+
+  constructor(kind: TransportKind, initialLabel: string, isNative: boolean) {
+    this.kind = kind;
+    this.statusInfo = {
+      kind,
+      status: 'idle',
+      label: initialLabel,
+      detail: 'Sin conexión activa',
+      isNative,
+      connectedCount: 0,
+      maxPlayers: MAX_PLAYERS_LIMIT,
+      hostIp: detectLocalIpHint(),
+      port: DEFAULT_LAN_PORT,
+      roomCode: '',
+    };
+  }
+
+  getStatus(): TransportStatusInfo {
+    return { ...this.statusInfo };
+  }
+
+  protected setStatus(patch: Partial<TransportStatusInfo>): TransportStatusInfo {
+    this.statusInfo = { ...this.statusInfo, ...patch };
+    this.emit({ type: 'status-changed', info: this.getStatus() });
+    return this.getStatus();
+  }
+
+  protected emit(event: TransportEvent): void {
+    for (const cb of this.listeners) {
+      try {
+        cb(event);
+      } catch (err) {
+        console.warn('Error en listener de sincronización:', err);
+      }
+    }
+  }
+
+  onEvent(callback: TransportEventCallback): () => void {
+    this.listeners.add(callback);
+    return () => {
+      this.listeners.delete(callback);
+    };
+  }
+
+  async connectAsHost(_config: { port: number; maxPlayers: number; roomCode: string }): Promise<TransportStatusInfo> {
+    return this.getStatus();
+  }
+
+  async connectAsClient(_config: { hostIp: string; port: number; playerFichaId: string }): Promise<TransportStatusInfo> {
+    return this.getStatus();
+  }
+
+  async disconnect(): Promise<void> {
+    this.setStatus({ status: 'disconnected', detail: 'Desconectado', connectedCount: 0 });
+  }
+
+  async destroy(): Promise<void> {
+    await this.disconnect();
+    this.listeners.clear();
+  }
+
+  async broadcastStateDelta(_delta: StateDelta): Promise<void> {}
+
+  async sendAction(_action: ClientAction): Promise<void> {}
+}
+
+/**
+ * Transporte activo por defecto en navegador / vista previa web.
+ * Usa BroadcastChannel + localStorage para probar múltiples pestañas sin romper la app.
+ */
+export class LocalMockTransport extends BaseTransport {
+  private channel: BroadcastChannel | null = null;
+  private role: 'idle' | 'host' | 'client' = 'idle';
+  private activeRoomCode = '';
+  private seq = 0;
+
+  constructor() {
+    super('local-mock', 'Prueba en este dispositivo (Solo simulación)', false);
+  }
+
+  private ensureChannel(): BroadcastChannel | null {
+    if (this.channel) return this.channel;
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        this.channel = new BroadcastChannel(BROADCAST_CHANNEL_NAME);
+        this.channel.onmessage = (ev: MessageEvent) => this.handleChannelMessage(ev.data);
+      }
+    } catch {
+      this.channel = null;
+    }
+    return this.channel;
+  }
+
+  private handleChannelMessage(raw: unknown): void {
+    if (!raw || typeof raw !== 'object') return;
+    const msg = raw as Record<string, unknown>;
+    const msgCode = sanitizeRoomCode(String(msg.code || ''));
+    if (this.activeRoomCode && msgCode && msgCode !== this.activeRoomCode) return;
+
+    if (msg.kind === 'delta' && msg.delta && typeof msg.delta === 'object') {
+      const delta = msg.delta as StateDelta;
+      if (this.role === 'client') {
+        if (delta.type === 'players-updated' && Array.isArray(delta.payload)) {
+          this.setStatus({ connectedCount: (delta.payload as ConnectedPlayer[]).length });
+        }
+        this.emit({ type: 'state-delta', delta });
+        if (delta.type === 'room-closed') {
+          this.emit({ type: 'room-closed', code: delta.code });
+        }
+      }
+      return;
+    }
+
+    if (msg.kind === 'action' && msg.action && typeof msg.action === 'object' && this.role === 'host') {
+      this.emit({ type: 'action', action: msg.action as ClientAction });
+      return;
+    }
+
+    // Retrocompatibilidad con mensajes directos del canal existente
+    if (msg.type === 'room-update' && this.role === 'client' && msg.payload) {
+      const payload = msg.payload as SanitizedPlayerState;
+      this.setStatus({ connectedCount: Array.isArray(payload.players) ? payload.players.length : 0 });
+      this.emit({
+        type: 'state-delta',
+        delta: {
+          type: 'full-snapshot',
+          code: msgCode,
+          updatedAt: String(payload.updatedAt || new Date().toISOString()),
+          snapshot: payload,
+        },
+      });
+    } else if (msg.type === 'player-joined' && this.role === 'host') {
+      const players = Array.isArray(msg.players) ? (msg.players as ConnectedPlayer[]) : [];
+      this.setStatus({ connectedCount: players.length });
+      this.emit({ type: 'player-joined', code: msgCode, players });
+    } else if (msg.type === 'token-moved' && this.role === 'host' && msg.token) {
+      const ficha = msg.token as SyncFicha;
+      this.emit({
+        type: 'action',
+        action: {
+          type: 'move-ficha',
+          code: msgCode,
+          playerId: '',
+          playerFichaId: String(ficha.id || ''),
+          ficha,
+          sentAt: new Date().toISOString(),
+        },
+      });
+    } else if (msg.type === 'trap-triggered' && this.role === 'host') {
+      this.emit({
+        type: 'action',
+        action: {
+          type: 'trap-triggered',
+          code: msgCode,
+          playerId: '',
+          playerFichaId: '',
+          playerName: String(msg.tokenName || ''),
+          trapId: String(msg.trapId || ''),
+          trapName: String(msg.trapName || 'Trampa'),
+          trapEffect: String(msg.trapEffect || ''),
+          sentAt: new Date().toISOString(),
+        },
+      });
+    }
+  }
+
+  async connectAsHost(config: HostConfig): Promise<TransportStatusInfo> {
+    const portCheck = validatePort(config.port);
+    if (!portCheck.valid) {
+      this.emit({ type: 'error', message: portCheck.error || 'Puerto inválido.' });
+      return this.setStatus({ status: 'error', detail: portCheck.error || 'Puerto inválido.' });
+    }
+    const maxPlayers = clampMaxPlayers(config.maxPlayers);
+    const roomCode = sanitizeRoomCode(config.roomCode);
+    const hostIp = config.localIp && validateHostIp(config.localIp).valid
+      ? validateHostIp(config.localIp).normalized
+      : detectLocalIpHint();
+
+    this.role = 'host';
+    this.activeRoomCode = roomCode;
+    this.ensureChannel();
+
+    return this.setStatus({
+      status: 'hosting',
+      label: 'Prueba en este dispositivo (Solo simulación)',
+      detail: `Prueba local activa (puerto ${portCheck.value}, máx. ${maxPlayers} jugadores).`,
+      hostIp,
+      port: portCheck.value,
+      maxPlayers,
+      roomCode,
+    });
+  }
+
+  async connectAsClient(config: ClientConfig): Promise<TransportStatusInfo> {
+    const portCheck = validatePort(config.port);
+    if (!portCheck.valid) {
+      this.emit({ type: 'error', message: portCheck.error || 'Puerto inválido.' });
+      return this.setStatus({ status: 'error', detail: portCheck.error || 'Puerto inválido.' });
+    }
+    const ipCheck = validateHostIp(config.hostIp);
+    if (!ipCheck.valid) {
+      this.emit({ type: 'error', message: ipCheck.error || 'IP no válida.' });
+      return this.setStatus({ status: 'error', detail: ipCheck.error || 'IP no válida.' });
+    }
+
+    const roomCode = sanitizeRoomCode(config.roomCode || '');
+    this.role = 'client';
+    this.activeRoomCode = roomCode;
+    this.ensureChannel();
+
+    return this.setStatus({
+      status: 'connected',
+      label: 'Prueba en este dispositivo (Solo simulación)',
+      detail: `Conectado en modo simulación a ${ipCheck.normalized}:${portCheck.value}.`,
+      hostIp: ipCheck.normalized,
+      port: portCheck.value,
+      roomCode,
+    });
+  }
+
+  async disconnect(): Promise<void> {
+    this.role = 'idle';
+    this.activeRoomCode = '';
+    if (this.channel) {
+      try {
+        this.channel.close();
+      } catch {
+        // noop
+      }
+      this.channel = null;
+    }
+    this.setStatus({
+      status: 'disconnected',
+      label: 'Prueba en este dispositivo (Solo simulación)',
+      detail: 'Sesión local desconectada.',
+      connectedCount: 0,
+      roomCode: '',
+    });
+  }
+
+  async broadcastStateDelta(delta: StateDelta): Promise<void> {
+    const safeDelta: StateDelta = {
+      ...delta,
+      seq: ++this.seq,
+      updatedAt: delta.updatedAt || new Date().toISOString(),
+    };
+
+    if (safeDelta.type === 'full-snapshot' && safeDelta.snapshot && safeDelta.code) {
+      try {
+        localStorage.setItem(ROOM_PREFIX + safeDelta.code, JSON.stringify(safeDelta.snapshot));
+        localStorage.setItem(LATEST_ROOM_KEY, safeDelta.code);
+        this.setStatus({ connectedCount: safeDelta.snapshot.players?.length || 0 });
+      } catch (err) {
+        console.warn('Error guardando snapshot local:', err);
+      }
+    } else if (safeDelta.type === 'room-closed' && safeDelta.code) {
+      try {
+        localStorage.removeItem(ROOM_PREFIX + safeDelta.code);
+      } catch {
+        // noop
+      }
+      this.setStatus({ connectedCount: 0 });
+    }
+
+    const ch = this.ensureChannel();
+    if (ch) {
+      ch.postMessage({ kind: 'delta', code: safeDelta.code, delta: safeDelta });
+      if (safeDelta.type === 'full-snapshot' && safeDelta.snapshot) {
+        ch.postMessage({ type: 'room-update', code: safeDelta.code, payload: safeDelta.snapshot });
+      }
+    }
+  }
+
+  async sendAction(action: ClientAction): Promise<void> {
+    const ch = this.ensureChannel();
+    if (ch) {
+      ch.postMessage({ kind: 'action', code: action.code, action });
+    }
+  }
+}
+
+/**
+ * Esqueleto listo para conectar con un plugin nativo Android (Capacitor) TCP/UDP o WebSocket LAN.
+ * En navegador web sin el plugin nativo, informa claramente "Requiere app nativa Android".
+ */
+export class CapacitorLanSocketTransport extends BaseTransport {
+  private pluginListeners: CapacitorLanPluginListenerHandle[] = [];
+  private role: 'idle' | 'host' | 'client' = 'idle';
+
+  constructor() {
+    super('capacitor-lan', 'Wi-Fi Local / IP (App Android)', true);
+  }
+
+  private async cleanupListeners(): Promise<void> {
+    for (const h of this.pluginListeners) {
+      try {
+        await h.remove();
+      } catch {
+        // noop
+      }
+    }
+    this.pluginListeners = [];
+  }
+
+  private ensurePluginAvailable(): CapacitorLanSocketPlugin | null {
+    const plugin = getCapacitorLanPlugin();
+    if (!plugin) {
+      this.setStatus({
+        status: 'requires-native',
+        label: 'Requiere app nativa Android',
+        detail: 'Plugin Capacitor DungeonLanSocket no detectado en navegador. Exporta la app a Android para hostear por LAN real.',
+        isNative: false,
+      });
+      return null;
+    }
+    return plugin;
+  }
+
+  private async bindPluginListeners(plugin: CapacitorLanSocketPlugin): Promise<void> {
+    await this.cleanupListeners();
+
+    this.pluginListeners.push(
+      await plugin.addListener('packet', (data) => {
+        try {
+          const parsed = typeof data.message === 'string' ? JSON.parse(data.message) : data.message;
+          if (!parsed || typeof parsed !== 'object') return;
+          if (parsed.kind === 'delta' && parsed.delta) {
+            this.emit({ type: 'state-delta', delta: parsed.delta as StateDelta });
+          } else if (parsed.kind === 'action' && parsed.action && this.role === 'host') {
+            this.emit({ type: 'action', action: parsed.action as ClientAction });
+          }
+        } catch {
+          this.emit({ type: 'error', message: 'Paquete LAN recibido con formato inválido.' });
+        }
+      }),
+    );
+
+    this.pluginListeners.push(
+      await plugin.addListener('peerConnected', (data) => {
+        const players = Array.isArray(data.players) ? (data.players as ConnectedPlayer[]) : [];
+        this.setStatus({ connectedCount: players.length || this.statusInfo.connectedCount + 1 });
+        this.emit({ type: 'player-joined', code: this.statusInfo.roomCode, players });
+      }),
+    );
+
+    this.pluginListeners.push(
+      await plugin.addListener('peerDisconnected', (data) => {
+        const players = Array.isArray(data.players) ? (data.players as ConnectedPlayer[]) : [];
+        this.setStatus({ connectedCount: players.length });
+        this.emit({
+          type: 'player-left',
+          code: this.statusInfo.roomCode,
+          players,
+          playerId: typeof data.playerId === 'string' ? data.playerId : undefined,
+        });
+      }),
+    );
+
+    this.pluginListeners.push(
+      await plugin.addListener('error', (data) => {
+        const message = typeof data.message === 'string' ? data.message : 'Error en socket LAN nativo.';
+        this.setStatus({ status: 'error', detail: message });
+        this.emit({ type: 'error', message });
+      }),
+    );
+  }
+
+  async connectAsHost(config: HostConfig): Promise<TransportStatusInfo> {
+    const portCheck = validatePort(config.port);
+    if (!portCheck.valid) {
+      return this.setStatus({ status: 'error', detail: portCheck.error || 'Puerto inválido.' });
+    }
+    const maxPlayers = clampMaxPlayers(config.maxPlayers);
+    const roomCode = sanitizeRoomCode(config.roomCode);
+
+    const plugin = this.ensurePluginAvailable();
+    if (!plugin) {
+      return this.getStatus();
+    }
+
+    try {
+      this.role = 'host';
+      await this.bindPluginListeners(plugin);
+      const ipRes = plugin.getLocalIpAddress ? await plugin.getLocalIpAddress() : { ip: detectLocalIpHint() };
+      const startRes = await plugin.startServer({ port: portCheck.value, maxPlayers, roomCode });
+      return this.setStatus({
+        status: startRes.active ? 'hosting' : 'error',
+        isNative: true,
+        label: 'Wi-Fi Local / IP (App Android)',
+        detail: `Escuchando en ${startRes.ip || ipRes.ip}:${startRes.port} (máx. ${maxPlayers} jugadores).`,
+        hostIp: startRes.ip || ipRes.ip,
+        port: startRes.port,
+        maxPlayers,
+        roomCode,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'No se pudo iniciar el servidor LAN.';
+      this.emit({ type: 'error', message: msg });
+      return this.setStatus({ status: 'error', detail: msg });
+    }
+  }
+
+  async connectAsClient(config: ClientConfig): Promise<TransportStatusInfo> {
+    const ipCheck = validateHostIp(config.hostIp);
+    if (!ipCheck.valid) {
+      return this.setStatus({ status: 'error', detail: ipCheck.error || 'IP no válida.' });
+    }
+    const portCheck = validatePort(config.port);
+    if (!portCheck.valid) {
+      return this.setStatus({ status: 'error', detail: portCheck.error || 'Puerto inválido.' });
+    }
+
+    const plugin = this.ensurePluginAvailable();
+    if (!plugin) {
+      return this.getStatus();
+    }
+
+    try {
+      this.role = 'client';
+      await this.bindPluginListeners(plugin);
+      const res = await plugin.connectClient({
+        hostIp: ipCheck.normalized,
+        port: portCheck.value,
+        playerFichaId: config.playerFichaId,
+        roomCode: config.roomCode ? sanitizeRoomCode(config.roomCode) : undefined,
+      });
+      return this.setStatus({
+        status: res.connected ? 'connected' : 'error',
+        isNative: true,
+        label: 'Wi-Fi Local / IP (App Android)',
+        detail: res.connected
+          ? `Conectado por LAN a ${ipCheck.normalized}:${portCheck.value}.`
+          : 'No se pudo establecer conexión LAN con el máster.',
+        hostIp: ipCheck.normalized,
+        port: portCheck.value,
+        roomCode: sanitizeRoomCode(config.roomCode || ''),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Error conectando por IP.';
+      this.emit({ type: 'error', message: msg });
+      return this.setStatus({ status: 'error', detail: msg });
+    }
+  }
+
+  async disconnect(): Promise<void> {
+    const plugin = getCapacitorLanPlugin();
+    await this.cleanupListeners();
+    if (plugin) {
+      try {
+        if (this.role === 'host') await plugin.stopServer();
+        else if (this.role === 'client') await plugin.disconnectClient();
+      } catch {
+        // noop
+      }
+    }
+    this.role = 'idle';
+    this.setStatus({ status: 'disconnected', detail: 'Socket LAN cerrado.', connectedCount: 0 });
+  }
+
+  async broadcastStateDelta(delta: StateDelta): Promise<void> {
+    const plugin = getCapacitorLanPlugin();
+    if (!plugin) return;
+    await plugin.broadcast({ message: JSON.stringify({ kind: 'delta', delta }) });
+  }
+
+  async sendAction(action: ClientAction): Promise<void> {
+    const plugin = getCapacitorLanPlugin();
+    if (!plugin) return;
+    await plugin.send({ message: JSON.stringify({ kind: 'action', action }) });
+  }
+}
+
+/**
+ * Transporte secundario/opcional basado en WebRTC DataChannel para entornos
+ * que dispongan de señalización local (ej. intercambio manual de oferta/respuesta o QR).
+ */
+export class WebRtcLanTransport extends BaseTransport {
+  private peers = new Map<string, RTCPeerConnection>();
+  private channels = new Map<string, RTCDataChannel>();
+  private role: 'idle' | 'host' | 'client' = 'idle';
+
+  constructor() {
+    super('webrtc-lan', 'Alternativa WebRTC (Avanzado)', false);
+  }
+
+  private hasWebRtc(): boolean {
+    return typeof window !== 'undefined' && typeof RTCPeerConnection !== 'undefined';
+  }
+
+  private attachChannel(peerId: string, dc: RTCDataChannel): void {
+    this.channels.set(peerId, dc);
+    dc.onopen = () => {
+      this.setStatus({
+        status: this.role === 'host' ? 'hosting' : 'connected',
+        connectedCount: this.channels.size,
+        detail: `Canal WebRTC activo (${this.channels.size} par${this.channels.size === 1 ? '' : 'es'}).`,
+      });
+    };
+    dc.onclose = () => {
+      this.channels.delete(peerId);
+      this.peers.delete(peerId);
+      this.setStatus({ connectedCount: this.channels.size });
+    };
+    dc.onmessage = (ev: MessageEvent) => {
+      try {
+        const parsed = JSON.parse(String(ev.data));
+        if (parsed.kind === 'delta' && parsed.delta) {
+          this.emit({ type: 'state-delta', delta: parsed.delta as StateDelta });
+        } else if (parsed.kind === 'action' && parsed.action && this.role === 'host') {
+          this.emit({ type: 'action', action: parsed.action as ClientAction });
+        }
+      } catch {
+        this.emit({ type: 'error', message: 'Mensaje WebRTC inválido.' });
+      }
+    };
+  }
+
+  async createLocalOffer(peerId = 'peer-1'): Promise<RTCSessionDescriptionInit | null> {
+    if (!this.hasWebRtc()) return null;
+    const pc = new RTCPeerConnection({ iceServers: [] });
+    this.peers.set(peerId, pc);
+    const dc = pc.createDataChannel('dungeon-table', { ordered: true });
+    this.attachChannel(peerId, dc);
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    return offer;
+  }
+
+  async acceptLocalAnswer(answer: RTCSessionDescriptionInit, peerId = 'peer-1'): Promise<void> {
+    const pc = this.peers.get(peerId);
+    if (!pc) return;
+    await pc.setRemoteDescription(answer);
+  }
+
+  async acceptRemoteOffer(offer: RTCSessionDescriptionInit, peerId = 'host'): Promise<RTCSessionDescriptionInit | null> {
+    if (!this.hasWebRtc()) return null;
+    const pc = new RTCPeerConnection({ iceServers: [] });
+    this.peers.set(peerId, pc);
+    pc.ondatachannel = (ev) => this.attachChannel(peerId, ev.channel);
+    await pc.setRemoteDescription(offer);
+    const answer = await pc.createAnswer();
+    await pc.setLocalDescription(answer);
+    return answer;
+  }
+
+  async connectAsHost(config: HostConfig): Promise<TransportStatusInfo> {
+    if (!this.hasWebRtc()) {
+      return this.setStatus({ status: 'error', detail: 'WebRTC no está disponible en este navegador.' });
+    }
+    this.role = 'host';
+    return this.setStatus({
+      status: 'hosting',
+      label: 'Alternativa WebRTC (Avanzado)',
+      detail: 'Listo para señalización local (intercambio de oferta/respuesta).',
+      maxPlayers: clampMaxPlayers(config.maxPlayers),
+      port: validatePort(config.port).value,
+      roomCode: sanitizeRoomCode(config.roomCode),
+      hostIp: config.localIp || detectLocalIpHint(),
+    });
+  }
+
+  async connectAsClient(config: ClientConfig): Promise<TransportStatusInfo> {
+    if (!this.hasWebRtc()) {
+      return this.setStatus({ status: 'error', detail: 'WebRTC no está disponible en este navegador.' });
+    }
+    this.role = 'client';
+    return this.setStatus({
+      status: 'connecting',
+      label: 'Alternativa WebRTC (Avanzado)',
+      detail: `Esperando señalización local hacia ${config.hostIp}:${config.port}.`,
+      hostIp: config.hostIp,
+      port: validatePort(config.port).value,
+      roomCode: sanitizeRoomCode(config.roomCode || ''),
+    });
+  }
+
+  async disconnect(): Promise<void> {
+    for (const dc of this.channels.values()) {
+      try {
+        dc.close();
+      } catch {
+        // noop
+      }
+    }
+    for (const pc of this.peers.values()) {
+      try {
+        pc.close();
+      } catch {
+        // noop
+      }
+    }
+    this.channels.clear();
+    this.peers.clear();
+    this.role = 'idle';
+    this.setStatus({ status: 'disconnected', detail: 'Canal WebRTC cerrado.', connectedCount: 0 });
+  }
+
+  async broadcastStateDelta(delta: StateDelta): Promise<void> {
+    const serialized = JSON.stringify({ kind: 'delta', delta });
+    for (const dc of this.channels.values()) {
+      if (dc.readyState === 'open') dc.send(serialized);
+    }
+  }
+
+  async sendAction(action: ClientAction): Promise<void> {
+    const serialized = JSON.stringify({ kind: 'action', action });
+    for (const dc of this.channels.values()) {
+      if (dc.readyState === 'open') dc.send(serialized);
+    }
+  }
+}
+
+export class PartidaSyncService {
+  private transports: Record<TransportKind, BaseTransport>;
+  private activeKind: TransportKind;
+  private listeners = new Set<TransportEventCallback>();
+  private unsubscribeActive: (() => void) | null = null;
+  private broadcastTimer: ReturnType<typeof setTimeout> | null = null;
+  private pendingBroadcastArgs: {
+    state: SyncGameState;
+    revealedTrapIds: Iterable<string>;
+    viewerPlayerId?: string;
+    viewerFichaId?: string;
+  } | null = null;
+
+  constructor(preferredKind?: TransportKind) {
+    this.transports = {
+      'local-mock': new LocalMockTransport(),
+      'capacitor-lan': new CapacitorLanSocketTransport(),
+      'webrtc-lan': new WebRtcLanTransport(),
+    };
+    this.activeKind = preferredKind || (isNativeCapacitorAndroid() && getCapacitorLanPlugin() ? 'capacitor-lan' : 'local-mock');
+    this.bindActiveTransport();
+  }
+
+  private bindActiveTransport(): void {
+    if (this.unsubscribeActive) {
+      this.unsubscribeActive();
+      this.unsubscribeActive = null;
+    }
+    this.unsubscribeActive = this.getTransport().onEvent((event) => {
+      for (const cb of this.listeners) {
+        cb(event);
+      }
+    });
+  }
+
+  getTransport(): PartidaTransport {
+    return this.transports[this.activeKind];
+  }
+
+  getActiveKind(): TransportKind {
+    return this.activeKind;
+  }
+
+  async useTransport(kind: TransportKind): Promise<TransportStatusInfo> {
+    if (kind === this.activeKind) return this.getStatus();
+    await this.getTransport().disconnect();
+    this.activeKind = kind;
+    this.bindActiveTransport();
+    const status = this.getStatus();
+    for (const cb of this.listeners) {
+      cb({ type: 'status-changed', info: status });
+    }
+    return status;
+  }
+
+  isNativeLanReady(): boolean {
+    return Boolean(getCapacitorLanPlugin());
+  }
+
+  getStatus(): TransportStatusInfo {
+    return this.getTransport().getStatus();
+  }
+
+  getEnvironmentLabel(): string {
+    return this.isNativeLanReady() ? 'Host Nativo Android' : 'Simulación Web';
+  }
+
+  async startHost(config: HostConfig): Promise<TransportStatusInfo> {
+    const info = await this.getTransport().connectAsHost({
+      port: validatePort(config.port).value,
+      maxPlayers: clampMaxPlayers(config.maxPlayers),
+      roomCode: sanitizeRoomCode(config.roomCode),
+    });
+    if (config.localIp && validateHostIp(config.localIp).valid && typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem('dungeon_table_host_ip_hint', validateHostIp(config.localIp).normalized);
+      } catch {
+        // noop
+      }
+    }
+    return info;
+  }
+
+  async connectClient(config: ClientConfig): Promise<TransportStatusInfo> {
+    return this.getTransport().connectAsClient({
+      hostIp: config.hostIp,
+      port: config.port,
+      playerFichaId: config.playerFichaId,
+    });
+  }
+
+  async disconnect(): Promise<void> {
+    await this.getTransport().disconnect();
+  }
+
+  buildSanitizedSnapshot(
+    state: SyncGameState,
+    revealedTrapIds: Iterable<string> = [],
+    viewerPlayerId?: string,
+    viewerFichaId?: string,
+  ): SanitizedPlayerState {
+    return sanitizeStateForPlayer(state, revealedTrapIds, viewerPlayerId, viewerFichaId);
+  }
+
+  async broadcastState(
+    state: SyncGameState,
+    revealedTrapIds: Iterable<string> = [],
+    viewerPlayerId?: string,
+    viewerFichaId?: string,
+  ): Promise<SanitizedPlayerState> {
+    this.clearScheduledBroadcast();
+    const snapshot = sanitizeStateForPlayer(state, revealedTrapIds, viewerPlayerId, viewerFichaId);
+    await this.getTransport().broadcastStateDelta({
+      type: 'full-snapshot',
+      code: snapshot.code,
+      updatedAt: snapshot.updatedAt,
+      snapshot,
+      revealedTrapIds: snapshot.revealedTrapIds,
+    });
+    return snapshot;
+  }
+
+  scheduleBroadcastState(
+    state: SyncGameState,
+    revealedTrapIds: Iterable<string> = [],
+    viewerPlayerId?: string,
+    viewerFichaId?: string,
+    delayMs = 350,
+  ): void {
+    this.pendingBroadcastArgs = { state, revealedTrapIds, viewerPlayerId, viewerFichaId };
+    if (this.broadcastTimer) clearTimeout(this.broadcastTimer);
+    this.broadcastTimer = setTimeout(() => {
+      this.broadcastTimer = null;
+      const args = this.pendingBroadcastArgs;
+      this.pendingBroadcastArgs = null;
+      if (args) {
+        void this.broadcastState(args.state, args.revealedTrapIds, args.viewerPlayerId, args.viewerFichaId);
+      }
+    }, Math.max(50, delayMs));
+  }
+
+  clearScheduledBroadcast(): void {
+    if (this.broadcastTimer) {
+      clearTimeout(this.broadcastTimer);
+      this.broadcastTimer = null;
+    }
+    this.pendingBroadcastArgs = null;
+  }
+
+  async flushScheduledBroadcast(): Promise<SanitizedPlayerState | null> {
+    const args = this.pendingBroadcastArgs;
+    this.clearScheduledBroadcast();
+    if (!args) return null;
+    return this.broadcastState(args.state, args.revealedTrapIds, args.viewerPlayerId, args.viewerFichaId);
+  }
+
+  async broadcastStateDelta(delta: StateDelta): Promise<void> {
+    await this.getTransport().broadcastStateDelta(delta);
+  }
+
+  async sendAction(action: ClientAction): Promise<void> {
+    await this.getTransport().sendAction(action);
+  }
+
+  onEvent(callback: TransportEventCallback): () => void {
+    this.listeners.add(callback);
+    return () => {
+      this.listeners.delete(callback);
+    };
+  }
+
+  async destroy(): Promise<void> {
+    this.clearScheduledBroadcast();
+    if (this.unsubscribeActive) {
+      this.unsubscribeActive();
+      this.unsubscribeActive = null;
+    }
+    this.listeners.clear();
+    await Promise.all(Object.values(this.transports).map((t) => t.destroy()));
+  }
+}
+
+export const partidaSyncService = new PartidaSyncService();

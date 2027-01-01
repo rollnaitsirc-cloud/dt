@@ -1,0 +1,8 @@
+{
+  "appId": "com.pedro.dungeontable",
+  "appName": "Dungeon Table",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  }
+}
