@@ -135,7 +135,8 @@ public class DungeonLanSocketPlugin extends Plugin {
 
                 JSObject res = new JSObject();
                 res.put("ip", localIp);
-                res.put("candidates", ipPayload.getJSArray("candidates"));
+                org.json.JSONArray candidates = ipPayload.optJSONArray("candidates");
+                res.put("candidates", candidates != null ? candidates : new JSArray());
                 res.put("port", port);
                 res.put("maxPlayers", maxPlayers);
                 res.put("roomCode", activeRoomCode);
